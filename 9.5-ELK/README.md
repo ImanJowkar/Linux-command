@@ -1517,6 +1517,7 @@ sudo tcpdump -i any -nn port 2055
 
 
 [filebeat input type](https://www.elastic.co/docs/reference/beats/filebeat/configuration-filebeat-options)
+
 ### read custom log and add property
 #### example 1 - send custom data
 ```sh
@@ -1613,11 +1614,11 @@ POST _ingest/pipeline/myapp-pipeline/_simulate
 vim /etc/filebeat/filebeat.yml
 ------
 filebeat.inputs:
-  - type: filestream
-    id: myapp-logs
-    enabled: true
-    paths:
-      - /var/log/myapp/app.log
+- type: filestream
+  id: myapp-logs
+  enabled: true
+  paths:
+    - /var/log/myapp/app.log
   pipeline: "myapp-pipeline"
 ------
 
@@ -1680,7 +1681,6 @@ done
 # /var/log/shop-api/access.log
 vim app.py
 ------
-
 import argparse
 import random
 import time
@@ -1918,6 +1918,7 @@ TZ=Asia/Tehran date -d '2026-11-05T07:34:00.663Z' '+%Y-%m-%d %H:%M:%S.%3N %Z'
 ![alt text](img/13.png)
 ![alt text](img/14.png)
 
+count(kql='http.response.status_code >= 500') / count()
 ![alt text](img/15.png)
 
 
@@ -1926,24 +1927,19 @@ TZ=Asia/Tehran date -d '2026-11-05T07:34:00.663Z' '+%Y-%m-%d %H:%M:%S.%3N %Z'
 ![alt text](img/17.png)
 
 
-count(kql='http.response.status_code >= 500') / count()
 
 #### example 4 - mqtt(Message Queuing Telemetry Transport)
 
 ```sh
-
 mkdir mqtt
-
-sudo dnf install -y mosquitto
+cd mqtt
+# sudo dnf install -y mosquitto
 
 mkdir config data log
 vim config/mosquitto.conf
 -----
 listener 1883
 allow_anonymous true
-
-
-
 
 # Persistence Configuration
 persistence true
@@ -1957,8 +1953,6 @@ log_dest file /mosquitto/log/mosquitto.log
 log_type all
 connection_messages true
 log_timestamp true
-
-
 -----
 
 vim docker-compose.yml
@@ -1999,7 +1993,6 @@ pip install paho-mqtt
 
 vim mqtt_sensors.py
 -----
-
 import json
 import random
 import time
@@ -2024,11 +2017,11 @@ def generate_event(sensor):
 
     # Simulate temperature spikes on sensor-02
     if sensor["id"] == "sensor-02" and random.random() < 0.30:
-        temperature += random.uniform(5, 12)
+        temperature += random.uniform(5, 120)
 
     # Simulate humidity spikes on sensor-03
     if sensor["id"] == "sensor-03" and random.random() < 0.20:
-        humidity += random.uniform(8, 18)
+        humidity += random.uniform(8, 180)
 
     temperature = round(temperature, 2)
     humidity = round(max(0, min(100, humidity)), 2)
@@ -2111,7 +2104,7 @@ if __name__ == "__main__":
 
 -----
 
-python3 mqtt_sensors.py --interval 0.5 --count 1000 --host 192.168.132.3 --port 1883
+python3 mqtt_sensors.py --interval 0.5 --count 1000 --host 192.168.132.200 --port 1883
 
 PUT _ingest/pipeline/mqtt-iot-pipeline
 {
@@ -2196,6 +2189,7 @@ GET filebeat-*/_search
 event.dataset:"mqtt.sensors" 
 
 ```
+![img](img/45.png)
 
 
 ## metricbeat
@@ -2656,13 +2650,414 @@ systemctl restart kibana
 
 ```
 
+# keystore
+```sh
+
+# logstash
+# Create the Logstash keystore
+sudo /usr/share/logstash/bin/logstash-keystore --path.settings /etc/logstash create  # create file in /etc/logstash/logstash.keystore
+
+
+# Add Elasticsearch password to the keystore
+sudo /usr/share/logstash/bin/logstash-keystore --path.settings /etc/logstash add ES_PWD
+
+# update Elasticsearch password to the keystore
+sudo /usr/share/logstash/bin/logstash-keystore --path.settings /etc/logstash add ES_PWD
+
+
+# List the stored secret names
+sudo /usr/share/logstash/bin/logstash-keystore --path.settings /etc/logstash list
+
+# Remove the Elasticsearch password from the keystore
+sudo /usr/share/logstash/bin/logstash-keystore --path.settings /etc/logstash remove ES_PWD
+
+
+# Set the keystore owner and permissions
+sudo chown logstash:root /etc/logstash/logstash.keystore
+sudo chmod 600 /etc/logstash/logstash.keystore
+
+
+# example output
+output {
+  elasticsearch {
+    hosts => ["https://172.16.30.240:9200"]
+
+    user => "elastic"
+    password => "${ES_PWD}"
+
+    ssl_certificate_authorities => [
+      "/etc/logstash/certs/http_ca.crt"
+    ]
+
+
+
+# filebeat
+# Create the Filebeat keystore
+filebeat keystore create
+
+ls -lah /var/lib/filebeat/filebeat.keystore
+
+# Add Elasticsearch password
+filebeat keystore add ES_PWD
+
+# List stored key names
+filebeat keystore list
+
+
+# example output
+output.elasticsearch:
+  hosts: ["https://172.16.30.240:9200"]
+  username: "elastic"
+  password: "${ES_PWD}"
+
+
+# Remove a key from Filebeat keystore
+filebeat keystore remove ES_PWD
+
+
+
+
+
+# Elasticsearch keystore
+# example used for connecting to s3 object storage
+/usr/share/elasticsearch/bin/elasticsearch-keystore
+
+ls /etc/elasticsearch/elasticsearch.keystore
+
+# List Elasticsearch secure settings
+sudo /usr/share/elasticsearch/bin/elasticsearch-keystore list
+
+# Store the S3 access key
+sudo /usr/share/elasticsearch/bin/elasticsearch-keystore add s3.client.default.access_key
+# Store the S3 secret key
+sudo /usr/share/elasticsearch/bin/elasticsearch-keystore add s3.client.default.secret_key
+
+
+
+# kibana keystore
+# Create the Kibana keystore
+
+# Create the Kibana keystore
+sudo -u kibana /usr/share/kibana/bin/kibana-keystore create
+
+# Store the Elasticsearch service account token
+sudo -u kibana /usr/share/kibana/bin/kibana-keystore add elasticsearch.serviceAccountToken
+
+# List stored setting names
+sudo -u kibana /usr/share/kibana/bin/kibana-keystore list
+
+```
+
+
+
 
 # logstash
 ![alt text](img/11.png)
 ```sh
 rpm -i logstash-9.5.5-x86_64.rpm
+```
+
+## example - 1
+```sh
+
+# Create the application log directory
+sudo mkdir -p /var/log/myapp
+
+# Create the application log file
+sudo vim /var/log/myapp/app.log
+-------
+2026-11-29T09:00:00Z INFO payment 200 150 Request completed successfully
+2026-11-29T09:00:05Z ERROR payment 500 2500 Database connection failed
+2026-11-29T09:00:10Z WARN auth 401 350 Invalid user credentials
+2026-11-29T09:00:15Z INFO order 201 200 Order created successfully
+2026-11-29T09:00:20Z ERROR order 503 4100 Service temporarily unavailable
+-------
+
+# TIMESTAMP LEVEL SERVICE STATUS DURATION MESSAGE
+
+# Create the first Logstash configuration
+sudo vim /etc/logstash/conf.d/myapp.conf
+-------
+input {
+  file {
+    path => "/var/log/myapp/app.log"
+    start_position => "beginning"
+    sincedb_path => "/var/lib/logstash/myapp.sincedb"
+  }
+}
+
+output {
+  stdout {
+    codec => rubydebug
+  }
+}
+-------
+
+# Allow the Logstash service user to read the log file
+sudo chmod 755 /var/log/myapp
+sudo chmod 644 /var/log/myapp/app.log
 
 
+systemctl restart logstatsh
+journalctl -u logstatsh -f
+
+# now open another session and run below 
+echo "2026-11-29T09:00:20Z ERROR order 503 4100 Service temporarily unavailable" >> /var/log/myapp/app.log
+
+```
+## example - 2 
+```sh
+
+sudo vim /etc/logstash/conf.d/myapp.conf
+----------
+input {
+  file {
+    path => "/var/log/myapp/app.log"
+    start_position => "beginning"
+    sincedb_path => "/var/lib/logstash/myapp.sincedb"
+  }
+}
+
+filter {
+  grok {
+    match => {
+      "message" => "%{TIMESTAMP_ISO8601:log_time} %{LOGLEVEL:[log][level]} %{WORD:[service][name]} %{INT:[http][response][status_code]:int} %{INT:duration_ms:int} %{GREEDYDATA:description}"
+    }
+  }
+}
+
+
+
+output {
+  stdout {
+    codec => rubydebug
+  }
+}
+-----------
+
+systemctl restart logstatsh
+journalctl -u logstatsh -f
+
+# now open another session and run below 
+echo "2026-11-29T09:00:20Z ERROR order 503 4100 Service temporarily unavailable" >> /var/log/myapp/app.log
+
+```
+
+## example - 3
+```sh
+sudo vim /etc/logstash/conf.d/myapp.conf
+----------
+input {
+  file {
+    path => "/var/log/myapp/app.log"
+    start_position => "beginning"
+    sincedb_path => "/var/lib/logstash/myapp.sincedb"
+  }
+}
+
+filter {
+  grok {
+    match => {
+      "message" => "%{TIMESTAMP_ISO8601:log_time} %{LOGLEVEL:[log][level]} %{WORD:[service][name]} %{INT:[http][response][status_code]:int} %{INT:duration_ms:int} %{GREEDYDATA:description}"
+    }
+  }
+
+  date {
+    match => ["log_time", "ISO8601"]
+    target => "@timestamp"
+  }
+}
+
+
+output {
+  stdout {
+    codec => rubydebug
+  }
+}
+-----------
+
+systemctl restart logstatsh
+journalctl -u logstatsh -f
+
+# now open another session and run below 
+echo "2026-11-29T09:00:20Z ERROR order 503 4100 Service temporarily unavailable" >> /var/log/myapp/app.log
+
+```
+
+## example - 4 
+```sh
+
+sudo vim /etc/logstash/conf.d/myapp.conf
+----------
+input {
+  file {
+    path => "/var/log/myapp/app.log"
+    start_position => "beginning"
+    sincedb_path => "/var/lib/logstash/myapp.sincedb"
+  }
+}
+
+filter {
+  grok {
+    match => {
+      "message" => "%{TIMESTAMP_ISO8601:log_time} %{LOGLEVEL:[log][level]} %{WORD:[service][name]} %{INT:[http][response][status_code]:int} %{INT:duration_ms:int} %{GREEDYDATA:description}"
+    }
+  }
+
+  if "_grokparsefailure" not in [tags] {
+
+    date {
+      match => ["log_time", "ISO8601"]
+      target => "@timestamp"
+    }
+
+    mutate {
+      add_field => {
+        "[service][environment]" => "lab"
+      }
+
+      remove_field => [
+        "log_time"
+      ]
+    }
+
+    if [http][response][status_code] >= 500 {
+      mutate {
+        add_tag => ["server_error"]
+      }
+    } else if [http][response][status_code] >= 400 {
+      mutate {
+        add_tag => ["client_error"]
+      }
+    } else {
+      mutate {
+        add_tag => ["success"]
+      }
+    }
+  }
+}
+
+output {
+  stdout {
+    codec => rubydebug
+  }
+}
+-----------
+
+
+```
+## example - 5
+```sh
+
+sudo vim /etc/logstash/conf.d/myapp.conf
+----------
+
+input {
+  file {
+    path => "/var/log/myapp/app.log"
+    start_position => "beginning"
+    sincedb_path => "/var/lib/logstash/myapp.sincedb"
+  }
+}
+
+filter {
+  grok {
+    match => {
+      "message" => "%{TIMESTAMP_ISO8601:log_time} %{LOGLEVEL:[log][level]} %{WORD:[service][name]} %{INT:[http][response][status_code]:int} %{INT:duration_ms:int} %{GREEDYDATA:description}"
+    }
+  }
+
+  if "_grokparsefailure" not in [tags] {
+
+    date {
+      match => ["log_time", "ISO8601"]
+      target => "@timestamp"
+    }
+
+    mutate {
+      add_field => {
+        "[service][environment]" => "lab"
+      }
+
+      remove_field => ["log_time"]
+    }
+
+    if [http][response][status_code] >= 500 {
+      mutate {
+        add_tag => ["server_error"]
+      }
+    } else if [http][response][status_code] >= 400 {
+      mutate {
+        add_tag => ["client_error"]
+      }
+    } else {
+      mutate {
+        add_tag => ["success"]
+      }
+    }
+  }
+}
+
+output {
+  if "_grokparsefailure" in [tags] or "_dateparsefailure" in [tags] {
+    elasticsearch {
+      hosts => ["https://172.16.30.240:9200"]
+      user => "elastic"
+      password => "${ES_PWD}"
+
+      ssl_certificate_authorities => [
+        "/etc/logstash/certs/http_ca.crt"
+      ]
+
+      index => "myapp-invalid"
+      ilm_enabled => false
+      data_stream => false
+    }
+  } else {
+    elasticsearch {
+      hosts => ["https://172.16.30.240:9200"]
+      user => "elastic"
+      password => "${ES_PWD}"
+
+      ssl_certificate_authorities => [
+        "/etc/logstash/certs/http_ca.crt"
+      ]
+
+      index => "myapp-logs-%{+YYYY.MM.dd}"
+      ilm_enabled => false
+      data_stream => false
+    }
+  }
+
+  stdout {
+    codec => rubydebug
+  }
+}
+-------
+
+
+# Append successful and failed application events
+cat >> /var/log/myapp/app.log << 'EOF'
+2026-11-29T10:00:00Z INFO payment 200 120 Payment completed
+2026-11-29T10:00:05Z ERROR payment 500 3500 Payment gateway failed
+2026-11-29T10:00:10Z WARN auth 403 450 Access denied
+2026-11-29T10:00:15Z INFO order 201 180 Order created
+2026-11-29T10:00:20Z ERROR order 503 4200 Order service unavailable
+EOF
+
+
+# Append an invalid log line
+echo "INVALID LOG FORMAT TEST" >> /var/log/myapp/app.log
+
+
+```
+![alt text](image.png)
+
+
+
+
+## example - 10 - connect filebeat to logstash
+```sh
 # on server which filebeat installed
 
 vim /etc/filebeat/filebeat.yml
@@ -2769,6 +3164,7 @@ sudo systemctl restart logstash
 
 ## grok
 https://grokdebugger.com/
+https://inventivehq.com/tools/developer/grok-pattern-builder
 ```sh
 #log
 192.168.1.10 admin 200
@@ -2810,6 +3206,8 @@ client=%{IP:client.ip} domain=%{HOSTNAME:dns.question.name} type=%{WORD:dns.ques
 ############################
 # log
 2026-11-02T10:25:30Z 192.168.1.15 GET /login 404
+2026-11-02T10:25:30Z 10.10.10.5 POST /update 500
+2026-11-02T10:25:30Z 172.19.15.1 PUT /test 200
 
 %{TIMESTAMP_ISO8601:timestamp} %{IP:client.ip} %{WORD:http.request.method} %{URIPATH:url.path} %{INT:http.response.status_code:int}
 
@@ -4593,9 +4991,11 @@ systemctl enable --now elasticsearch.service
 # on node one run call below api to see how many node you have in your cluster
 curl --cacert /etc/elasticsearch/certs/http_ca.crt -u elastic https://172.16.30.240:9200/_cat/nodes?v
 
-
-
 ```
+
+
+
+
 
 # Node Roles
 ```sh
@@ -4697,13 +5097,9 @@ vim /etc/metricbeat/modules.d/elasticsearch.yml
   ssl.certificate_authorities:
     - "/etc/elasticsearch/certs/http_ca.crt"
   ssl.verification_mode: certificate
-
 ------
 metricbeat test modules elasticsearch
 systemctl restart metricbeat
-
-
-
 
 
 ```
@@ -7586,5 +7982,24 @@ docker run -d \
  -e N8N_SECURE_COOKIE=false \
  -v n8n_data:/home/node/.n8n \
  hub.hamdocker.ir/n8nio/n8n:2.32.5
+
+```
+
+
+# uninstall elk
+```sh
+
+systemctl stop elasticsearch
+
+apt purge elasticsearch -y
+
+rm -rf /etc/elasticsearch
+rm -rf /var/lib/elasticsearch
+rm -rf /var/log/elasticsearch
+rm -rf /usr/share/elasticsearch
+rm -rf /etc/default/elasticsearch
+
+
+dpkg -i elasticsearch-9.5.5-amd64.deb
 
 ```
