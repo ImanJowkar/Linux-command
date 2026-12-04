@@ -4416,11 +4416,11 @@ python3 app.py
 vim /etc/filebeat/filebeat.yml
 -------
 filebeat.inputs:
-  - type: filestream
-    id: redis-test
-    enabled: true
-    paths:
-      - /var/log/redis-test/app.log
+- type: filestream
+  id: redis-test
+  enabled: true
+  paths:
+    - /var/log/redis-test/app.log
 
 output.redis:
   hosts: ["172.16.30.79:6379"]
@@ -4490,9 +4490,6 @@ sudo -u logstash /usr/share/logstash/bin/logstash \
   --path.settings /etc/logstash -t
 
 systemctl restart logstash
-
-
-
 
 
 GET redis-test/_count
