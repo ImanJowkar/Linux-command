@@ -261,6 +261,34 @@ dnf install podman podman-compose
 ```
 
 
+# uninstall elk
+```sh
+
+# on debain
+systemctl stop elasticsearch
+
+apt purge elasticsearch -y
+
+rm -rf /etc/elasticsearch
+rm -rf /var/lib/elasticsearch
+rm -rf /var/log/elasticsearch
+rm -rf /usr/share/elasticsearch
+rm -rf /etc/default/elasticsearch
+
+
+dpkg -i elasticsearch-9.5.5-amd64.deb
+
+
+# on rhel
+systemctl stop elasticsearch
+rpm -e elasticsearch
+rm -rf /var/lib/elasticsearch/
+rm -rf /etc/elasticsearch/
+rm -rf /usr/share/elasticsearch/
+dnf autoremove -y
+ 
+
+```
 
 
 # ElasticSearch
@@ -357,7 +385,6 @@ Generate an enrollment token for Elasticsearch nodes with
 # Configure Elasticsearch as a Single Node
 vim /etc/elasticsearch/elasticsearch.yml
 -----
-
 node.name: el-node1-ir
 
 #  Add the following configuration:
@@ -2798,7 +2825,7 @@ sudo chmod 755 /var/log/myapp
 sudo chmod 644 /var/log/myapp/app.log
 
 
-systemctl restart logstatsh
+systemctl restart logstash
 journalctl -u logstatsh -f
 
 # now open another session and run below 
@@ -2839,7 +2866,7 @@ systemctl restart logstatsh
 journalctl -u logstatsh -f
 
 # now open another session and run below 
-echo "2026-11-29T09:00:20Z ERROR order 503 4100 Service temporarily unavailable" >> /var/log/myapp/app.log
+echo "2026-11-29T09:00:20Z ERROR payment 503 4100 Service temporarily unavailable" >> /var/log/myapp/app.log
 
 ```
 
@@ -2944,6 +2971,12 @@ output {
 }
 -----------
 
+echo "2002-11-29T09:00:20Z ERROR order 503 4100 Service temporarily unavailable" >> /var/log/myapp/app.log
+
+echo "2002-11-29T09:00:20Z ERROR order 503 sdfg 4100 a sdf  Service temporarily unavailable" >> /var/log/myapp/app.log
+
+
+
 
 ```
 ## example - 5
@@ -3046,13 +3079,375 @@ cat >> /var/log/myapp/app.log << 'EOF'
 EOF
 
 
+cat >> /var/log/myapp/app.log << 'EOF'
+2026-11-30T10:00:00Z INFO payment 200 120 Payment completed
+2026-11-30T10:00:05Z ERROR payment 500 3500 Payment gateway failed
+2026-11-30T10:00:10Z WARN auth 403 450 Access denied
+2026-11-30T10:00:15Z INFO order 201 180 Order created
+2026-11-30T10:00:20Z ERROR order 503 4200 Order service unavailable
+EOF
+
+
 # Append an invalid log line
 echo "INVALID LOG FORMAT TEST" >> /var/log/myapp/app.log
 
-
 ```
+
 ![alt text](image.png)
 
+## automatic reload in logstash when pipeline changed
+```sh
+vim /etc/logstash/logstash.yml
+-----
+config.reload.automatic: true
+config.reload.interval: 3s
+-----
+systemctl restart logstash
+```
+
+
+
+## example - 6 -multiple pipeline
+```sh
+# Understanding Multiple Pipelines
+# imagin you have to service(Payment, Authentication)
+
+
+# Create directories for both applications
+sudo mkdir -p /var/log/payment /var/log/auth
+
+# Create log files
+sudo touch /var/log/payment/payment.log
+sudo touch /var/log/auth/auth.log
+
+# Grant read access to Logstash
+sudo chmod 755 /var/log/payment /var/log/auth
+sudo chmod 644 /var/log/payment/payment.log /var/log/auth/auth.log
+
+
+# Generate payment logs
+for i in {1..10}; do
+  echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') INFO Payment transaction $i" \
+    | sudo tee -a /var/log/payment/payment.log > /dev/null
+done
+
+# Generate authentication logs
+for i in {1..5}; do
+  echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') ERROR Login failed attempt $i" \
+    | sudo tee -a /var/log/auth/auth.log > /dev/null
+done
+
+
+
+# Create a directory for pipeline configurations
+sudo mkdir -p /etc/logstash/pipelines.d
+
+# Create the payment pipeline
+sudo vim /etc/logstash/pipelines.d/payment.conf
+-------
+input {
+  file {
+    path => "/var/log/payment/payment.log"
+    start_position => "beginning"
+    sincedb_path => "/var/lib/logstash/payment.sincedb"
+  }
+}
+
+filter {
+  mutate {
+    add_field => {
+      "application" => "payment"
+    }
+  }
+}
+
+output {
+  file {
+    path => "/var/log/payment/processed.log"
+    codec => json_lines
+  }
+}
+
+-----
+
+# Create the authentication pipeline
+sudo vim /etc/logstash/pipelines.d/auth.conf
+-------
+input {
+  file {
+    path => "/var/log/auth/auth.log"
+    start_position => "beginning"
+    sincedb_path => "/var/lib/logstash/auth.sincedb"
+  }
+}
+
+filter {
+  mutate {
+    add_field => {
+      "application" => "authentication"
+    }
+  }
+}
+
+output {
+  file {
+    path => "/var/log/auth/processed.log"
+    codec => json_lines
+  }
+}
+
+-------
+
+
+
+# Edit Logstash pipeline definitions
+sudo vim /etc/logstash/pipelines.yml
+--------
+- pipeline.id: payment
+  path.config: "/etc/logstash/pipelines.d/payment.conf"
+  pipeline.workers: 2
+  pipeline.batch.size: 125
+
+- pipeline.id: authentication
+  path.config: "/etc/logstash/pipelines.d/auth.conf"
+  pipeline.workers: 1
+  pipeline.batch.size: 50
+--------
+
+# Create output files with suitable ownership
+sudo touch /var/log/payment/processed.log
+sudo touch /var/log/auth/processed.log
+
+# Allow Logstash to write processed events
+sudo chown logstash:logstash \
+  /var/log/payment/processed.log \
+  /var/log/auth/processed.log
+
+
+
+sudo systemctl restart logstash
+
+
+
+# Generate payment logs
+for i in {1..10}; do
+  echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') INFO Payment transaction $i" \
+    | sudo tee -a /var/log/payment/payment.log > /dev/null
+done
+
+# Generate authentication logs
+for i in {1..5}; do
+  echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') ERROR Login failed attempt $i" \
+    | sudo tee -a /var/log/auth/auth.log > /dev/null
+done
+
+
+```
+
+
+## logstash api
+```sh
+
+# Display all pipelines
+curl -s http://localhost:9600/_node/pipelines?pretty
+
+# Display Payment pipeline statistics
+curl -s http://localhost:9600/_node/stats/pipelines/payment?pretty
+
+# Display Authentication pipeline statistics
+curl -s http://localhost:9600/_node/stats/pipelines/authentication?pretty
+
+# attention to event.out and event.in
+
+
+```
+
+
+
+## example simulate failed in multiple pipeline
+```sh
+# Understanding Multiple Pipelines
+# imagin you have to service(Payment, Authentication)
+
+
+# Create directories for both applications
+sudo mkdir -p /var/log/payment /var/log/auth
+
+# Create log files
+sudo touch /var/log/payment/payment.log
+sudo touch /var/log/auth/auth.log
+
+# Grant read access to Logstash
+sudo chmod 755 /var/log/payment /var/log/auth
+sudo chmod 644 /var/log/payment/payment.log /var/log/auth/auth.log
+
+
+# Generate payment logs
+for i in {1..10}; do
+  echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') INFO Payment transaction $i" \
+    | sudo tee -a /var/log/payment/payment.log > /dev/null
+done
+
+# Generate authentication logs
+for i in {1..5}; do
+  echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') ERROR Login failed attempt $i" \
+    | sudo tee -a /var/log/auth/auth.log > /dev/null
+done
+
+
+
+# Create a directory for pipeline configurations
+sudo mkdir -p /etc/logstash/pipelines.d
+
+# Create the payment pipeline
+sudo vim /etc/logstash/pipelines.d/payment.conf
+-------
+input {
+  file {
+    path => "/var/log/payment/payment.log"
+    start_position => "beginning"
+    sincedb_path => "/var/lib/logstash/payment.sincedb"
+  }
+}
+
+filter {
+  mutate {
+    add_field => {
+      "application" => "payment"
+    }
+  }
+}
+
+output {
+  elasticsearch {
+    hosts => ["http://127.0.0.1:19200"]
+    index => "payment-test"
+    ilm_enabled => false
+    data_stream => false
+  }
+}
+
+-----
+
+# Create the authentication pipeline
+sudo vim /etc/logstash/pipelines.d/auth.conf
+-------
+input {
+  file {
+    path => "/var/log/auth/auth.log"
+    start_position => "beginning"
+    sincedb_path => "/var/lib/logstash/auth.sincedb"
+  }
+}
+
+filter {
+  mutate {
+    add_field => {
+      "application" => "authentication"
+    }
+  }
+}
+
+output {
+  file {
+    path => "/var/log/auth/processed.log"
+    codec => json_lines
+  }
+}
+
+-------
+
+
+
+# Edit Logstash pipeline definitions
+sudo vim /etc/logstash/pipelines.yml
+--------
+- pipeline.id: payment
+  path.config: "/etc/logstash/pipelines.d/payment.conf"
+  pipeline.workers: 2
+  pipeline.batch.size: 125
+
+- pipeline.id: authentication
+  path.config: "/etc/logstash/pipelines.d/auth.conf"
+  pipeline.workers: 1
+  pipeline.batch.size: 50
+--------
+
+# Create output files with suitable ownership
+sudo touch /var/log/payment/processed.log
+sudo touch /var/log/auth/processed.log
+
+# Allow Logstash to write processed events
+sudo chown logstash:logstash \
+  /var/log/payment/processed.log \
+  /var/log/auth/processed.log
+
+
+
+sudo systemctl restart logstash
+
+
+
+# Generate payment logs
+for i in {1..10}; do
+  echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') INFO Payment transaction $i" \
+    | sudo tee -a /var/log/payment/payment.log > /dev/null
+done
+
+# Generate authentication logs
+for i in {1..5}; do
+  echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') ERROR Login failed attempt $i" \
+    | sudo tee -a /var/log/auth/auth.log > /dev/null
+done
+
+```
+
+
+
+## enable Persistant Queue (PQ)
+```sh
+
+sudo vim /etc/logstash/pipelines.yml
+----------
+- pipeline.id: payment
+  path.config: "/etc/logstash/pipelines.d/payment.conf"
+  pipeline.workers: 1
+  pipeline.batch.size: 20
+  queue.type: persisted
+  queue.max_bytes: 256mb
+
+- pipeline.id: authentication
+  path.config: "/etc/logstash/pipelines.d/auth.conf"
+  pipeline.workers: 1
+  pipeline.batch.size: 20
+  queue.type: memory
+--------------
+
+systemctl restart logstatsh
+
+# Generate payment logs
+for i in {1..10}; do
+  echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') INFO Payment transaction $i" \
+    | sudo tee -a /var/log/payment/payment.log > /dev/null
+done
+
+# Generate authentication logs
+for i in {1..5}; do
+  echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') ERROR Login failed attempt $i" \
+    | sudo tee -a /var/log/auth/auth.log > /dev/null
+done
+
+
+# where queue stored
+ls -lah /var/lib/logstash/queue/
+
+```
+
+## Dead Letter Queue (DLQ)
+```sh
+
+
+```
 
 
 
@@ -3070,19 +3465,20 @@ output.logstash:
 
 --------------
 
+
+
 # on logstash server
 sudo /usr/share/logstash/bin/logstash-keystore --path.settings /etc/logstash create
 sudo /usr/share/logstash/bin/logstash-keystore --path.settings /etc/logstash add ES_PWD
 
 
-vim /etc/logstash/conf.d/beats.conf
+vim /etc/logstash/pipelines.d/filebeat.conf
 ----------
 input {
   beats {
     port => 5044
   }
 }
-
 
 output {
   elasticsearch {
@@ -3092,13 +3488,80 @@ output {
     ssl_certificate_authorities => ["/etc/logstash/certs/http_ca.crt"]
     index => "logstash-test-%{+YYYY.MM.dd}"
   }
-  stdout { codec => rubydebug }
+  stdout {
+    codec => rubydebug {
+      metadata => true
+    }
+  }
 }
-
 --------------
 
 
-sudo -u logstash /usr/share/logstash/bin/logstash --path.settings /etc/logstash -t
+
+
+
+sudo vim /etc/logstash/pipelines.yml
+----------
+- pipeline.id: filebeat
+  path.config: "/etc/logstash/pipelines.d/filebeat.conf"
+  pipeline.workers: 1
+  pipeline.batch.size: 20
+---------
+
+
+
+# on server which you have filebeat
+# Create the application log directory
+sudo mkdir -p /var/log/filebeat-lab
+
+# Create the application log file
+sudo touch /var/log/filebeat-lab/app.log
+
+
+
+# on filebeat 
+vim /etc/filebeat/filebeat.yml
+-----
+filebeat.inputs:
+- type: filestream
+  id: filebeat-lab
+  enabled: true
+  paths:
+    - /var/log/filebeat-lab/app.log
+  fields:
+    application: payment
+  fields_under_root: true
+-----
+
+# Validate Filebeat configuration
+sudo filebeat test config -e
+
+# Test Filebeat output connectivity
+sudo filebeat test output
+
+# Restart Filebeat
+sudo systemctl restart filebeat
+
+# Append sample application logs
+cat >> /var/log/filebeat-lab/app.log << 'EOF'
+2026-12-02T10:00:00Z INFO Payment completed
+2026-12-02T10:00:05Z ERROR Database connection failed
+2026-12-02T10:00:10Z WARN High response time
+2026-12-02T10:00:15Z INFO Order created
+2026-12-02T10:00:20Z ERROR Payment gateway unavailable
+EOF
+
+
+# Append sample application logs
+cat >> /var/log/filebeat-lab/app.log << 'EOF'
+2025-12-02T10:00:00Z INFO Payment completed
+2025-12-02T10:00:05Z ERROR Database connection failed
+2026-12-02T10:00:10Z WARN High response time
+2026-12-02T10:00:15Z INFO Order created
+2026-12-02T10:00:20Z ERROR Payment gateway unavailable
+EOF
+
+
 
 chown -R logstash: /etc/logstash/
 
@@ -3113,6 +3576,12 @@ sudo filebeat test output
 
 
 # now go to dashboard and see the dashboard is empty
+
+
+
+
+
+
 # solution
 vim /etc/logstash/conf.d/beats.conf
 ---------
@@ -3122,7 +3591,6 @@ input {
     port => 5044
   }
 }
-
 
 output {
   if [@metadata][pipeline] {
@@ -3149,17 +3617,12 @@ output {
 ---------
 
 
-
-
 sudo -u logstash /usr/share/logstash/bin/logstash --path.settings /etc/logstash -t
 sudo systemctl restart logstash
 
 
 # now see the dashboards
-
 ```
-
-
 
 
 ## grok
@@ -3256,134 +3719,78 @@ src=%{IP:source.ip} dst=%{IP:destination.ip} port=%{INT:destination.port:int} ac
 
 ```
 
-## example-1  custom data
-```sh
-sudo mkdir -p /var/log/myapp /opt/myapp
-sudo vim /opt/myapp/gen.sh
--------
-#!/bin/bash
-LEVELS=(INFO INFO INFO WARN ERROR)
-SERVICES=(payment auth order)
-USERS=(ali sara reza maryam)
-
-while true; do
-  L=${LEVELS[$RANDOM % 5]}
-  S=${SERVICES[$RANDOM % 3]}
-  U=${USERS[$RANDOM % 4]}
-  echo "$(date '+%Y-%m-%d %H:%M:%S') $L [$S] {\"user\":\"$U\",\"amount\":$((RANDOM % 500)),\"ip\":\"10.0.0.$((RANDOM % 255))\"}" >> /var/log/myapp/app.log
-  sleep 2
-  
-done
--------
-
-sudo chmod +x /opt/myapp/gen.sh
-sudo nohup /opt/myapp/gen.sh > /dev/null 2>&1 &
-tail -f /var/log/myapp/app.log
-
-# in filebeat
-vim /etc/filebeat/filebeat.yml
-------
-filebeat.inputs:
-- type: filestream
-  id: myapp-logs
-  enabled: true
-  paths:
-    - /var/log/myapp/app.log
-  fields:
-    app: myapp
-------
-
-
-# in logstash server
-
-vim /etc/logstash/conf.d/beats.conf
-------
-input {
-  beats {
-    port => 5044
-  }
-}
-
-filter {
-  if [fields][app] == "myapp" {
-
-    grok {
-      match => { "message" => "%{TIMESTAMP_ISO8601:log_time} %{LOGLEVEL:level} \[%{WORD:service}\] %{GREEDYDATA:json_part}" }
-    }
-
-    json {
-      source => "json_part"
-      target => "data"
-    }
-
-    date {
-      match => ["log_time", "yyyy-MM-dd HH:mm:ss"]
-      timezone => "Asia/Tehran"
-    }
-
-    if [level] == "ERROR" {
-      mutate { add_tag => ["alert"] }
-    }
-
-    mutate {
-      remove_field => ["json_part", "log_time"]
-    }
-  }
-}
-
-output {
-  if [fields][app] == "myapp" {
-    elasticsearch {
-      hosts => ["https://localhost:9200"]
-      user => "elastic"
-      password => "${ES_PWD}"
-      ssl_certificate_authorities => ["/etc/logstash/certs/http_ca.crt"]
-      index => "myapp-%{+YYYY.MM.dd}"
-    }
-    stdout { codec => rubydebug }
-  }
-  else if [@metadata][pipeline] {
-    elasticsearch {
-      hosts => ["https://localhost:9200"]
-      user => "elastic"
-      password => "${ES_PWD}"
-      ssl_certificate_authorities => ["/etc/logstash/certs/http_ca.crt"]
-      index => "%{[@metadata][beat]}-%{[@metadata][version]}"
-      action => "create"
-      pipeline => "%{[@metadata][pipeline]}"
-    }
-  }
-  else {
-    elasticsearch {
-      hosts => ["https://localhost:9200"]
-      user => "elastic"
-      password => "${ES_PWD}"
-      ssl_certificate_authorities => ["/etc/logstash/certs/http_ca.crt"]
-      index => "%{[@metadata][beat]}-%{[@metadata][version]}"
-      action => "create"
-    }
-  }
-}
-
-------
-
-systemctl restart logstash.service
-
-# now create dataview
-# you can execute this query
-level : "ERROR"
-service : "payment" and data.amount > 300
-tags : "alert"
-
-```
 
 ## example-2 use multiple pipeline
 ```sh
 
-mkdir /root/logstash-backup/
-sudo mkdir -p /etc/logstash/pipelines.d
-sudo mv /etc/logstash/conf.d/beats.conf /root/logstash-backup/
-sudo cp /etc/logstash/pipelines.yml /root/logstash-backup/
+
+
+vim app.sh
+----
+#!/bin/bash
+LOG_FILE="/var/log/iman-log/file.log"
+
+mkdir -p "$(dirname "$LOG_FILE")"
+
+while true; do
+
+    TIMESTAMP=$(date -Iseconds)
+
+    case $((RANDOM % 6)) in
+        0)
+            LEVEL="INFO"
+            SERVICE="auth"
+            JSON='{"event":"login_success","username":"admin","source_ip":"192.168.1.10"}'
+            ;;
+        1)
+            LEVEL="WARN"
+            SERVICE="auth"
+            JSON='{"event":"login_failed","username":"jack","source_ip":"192.168.1.20"}'
+            ;;
+        2)
+            LEVEL="ERROR"
+            SERVICE="database"
+            JSON='{"event":"connection_failed","database":"mysql","retry":3}'
+            ;;
+        3)
+            LEVEL="INFO"
+            SERVICE="api"
+            JSON="{\"method\":\"GET\",\"status\":200,\"response_time_ms\":$((RANDOM % 500))}"
+            ;;
+        4)
+            LEVEL="DEBUG"
+            SERVICE="system"
+            JSON="{\"cpu_percent\":$((RANDOM % 100)),\"memory_percent\":$((RANDOM % 100))}"
+            ;;
+        5)
+            LEVEL="ERROR"
+            SERVICE="payment"
+            JSON="{\"event\":\"transaction_failed\",\"amount\":$((RANDOM % 1000)),\"reason\":\"timeout\"}"
+            ;;
+    esac
+
+    echo "$TIMESTAMP $LEVEL [$SERVICE] $JSON" >> "$LOG_FILE"
+
+    sleep 2
+
+done
+----
+
+bash app.sh
+
+
+
+vim /etc/filebeat/filebeat.yml
+----
+- type: filestream
+  id: iman-log
+  enabled: true
+  fields:
+    app: myapp
+  paths:
+    - /var/log/iman-log/file.log
+-----
+
 
 
 vim /etc/logstash/pipelines.d/router.conf
@@ -3421,8 +3828,8 @@ filter {
   }
 
   date {
-    match => ["log_time", "yyyy-MM-dd HH:mm:ss"]
-    timezone => "Asia/Tehran"
+    match => ["log_time", "ISO8601"]
+    remove_field => ["log_time"]
   }
 
   if [level] == "ERROR" {
@@ -3448,7 +3855,6 @@ output {
 
 vim /etc/logstash/pipelines.d/modules.conf
 -----------
-
 input {
   pipeline { address => "modules" }
 }
@@ -3475,8 +3881,9 @@ output {
     }
   }
 }
-
 ------------
+
+
 
 
 vim /etc/logstash/pipelines.yml
@@ -3497,11 +3904,6 @@ vim /etc/logstash/pipelines.yml
 chown -R logstash: /etc/logstash/
 
 
-for f in router myapp modules; do
-  sudo -u logstash /usr/share/logstash/bin/logstash --path.settings /etc/logstash -t -f /etc/logstash/pipelines.d/$f.conf
-done
-
-
 ```
 
 ## example-3- index partitioning by date
@@ -3510,6 +3912,7 @@ done
 sudo mkdir -p /var/log/nginx-test
 cp  access.log /var/log/nginx-test/access.log
 wc -l /var/log/nginx-test/access.log
+
 
 
 
@@ -3606,7 +4009,6 @@ curl -k -u elastic "https://localhost:9200/_cat/indices/nginx-*?v&s=index&h=inde
 # now create dataview and go to discover 
 
 ```
-
 ## example - 4 - csv to json
 ```sh
 
@@ -3693,10 +4095,6 @@ output {
     path => "/var/lib/logstash/lab/output/employees.json"
     codec => json_lines
   }
-
-  stdout {
-    codec => rubydebug
-  }
 }
 
 -------------
@@ -3760,11 +4158,6 @@ output {
 
 
 
-echo "2026-11-20T10:30:00Z INFO PaymentService Payment successful" | nc -N 192.168.132.2 5000
-echo "2026-11-20T10:31:00Z ERROR PaymentService Database unavailable" | nc -N 192.168.132.2 5000
-echo "Invalid log message" | nc -N 192.168.132.2 5000
-
-
 
 
 ```
@@ -3794,7 +4187,6 @@ vim /etc/logstash/pipelines.yml
 
 vim /etc/logstash/conf.d/http-n8n.conf
 ----------
-
 input {
   http {
     port => 8080
@@ -3831,16 +4223,9 @@ output {
 ----------
 systemctl restart logstash
 
-curl -X POST http://localhost:8080 \
-  -H "Content-Type: application/json" \
-  -d '{
-    "service": "PaymentService",
-    "level": "INFO",
-    "message": "Payment completed"
-  }'
+8080
 
-
-curl -X POST http://localhost:8080 \
+curl -X POST http://192.168.132.211:8080 \
   -H "Content-Type: application/json" \
   -d '{
     "service": "PaymentService",
@@ -3859,7 +4244,7 @@ curl -X POST http://localhost:8080 \
   }'
 
 
-curl -X POST http://localhost:8080 \
+curl -X POST http://192.168.132.211:8080 \
   -H "Content-Type: application/json" \
   -d '{
     "service": "PaymentService",
@@ -5209,8 +5594,8 @@ PUT _index_template/students-template
 GET _index_template/students-template
 
 # create index
-
 PUT students-2026
+PUT students-2027
 
 
 GET students-2026/_settings
@@ -7986,20 +8371,3 @@ docker run -d \
 ```
 
 
-# uninstall elk
-```sh
-
-systemctl stop elasticsearch
-
-apt purge elasticsearch -y
-
-rm -rf /etc/elasticsearch
-rm -rf /var/lib/elasticsearch
-rm -rf /var/log/elasticsearch
-rm -rf /usr/share/elasticsearch
-rm -rf /etc/default/elasticsearch
-
-
-dpkg -i elasticsearch-9.5.5-amd64.deb
-
-```
