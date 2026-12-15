@@ -207,7 +207,7 @@ sudo tcpdump -i any -nn port 9200
 sudo tcpdump -i any -nn port 8220
 
 # Capture traffic related to a specific host
-sudo tcpdump -i any -nn host 172.16.30.240
+sudo tcpdump -i any -nn host 10.254.254.12
 
 # Capture DNS traffic
 sudo tcpdump -i any -nn port 53
@@ -231,6 +231,11 @@ sudo tcpdump -i any -nn udp and dst host 172.16.30.242
 # Capture incoming UDP traffic from a specific source
 sudo tcpdump -i any -nn udp and src host 172.16.30.243
 
+
+# capture incoming UDP 
+tcpdump -ni any host <dst-host> and udp port 514
+
+tcpdump -ni any host <dst-host> and tcp port 514
 
 
 # Simulate Syslog Traffic Using UDP
@@ -1487,7 +1492,6 @@ vim /etc/filebeat/modules.d/netflow.yml
       # at: https://www.elastic.co/guide/en/beats/filebeat/current/defining-processors.html#condition-network
       internal_networks:
         - private
-
 ----
 
 firewall-cmd --add-port=2055/udp --permanent
@@ -1534,6 +1538,25 @@ interface ethernet 0/0
  exit
 
 end
+
+
+
+configure terminal
+
+interface eth 0/0
+ description WAN-Interface
+ ip nat outside
+
+
+interface eth 0/1
+ description LAN-Interface
+ ip nat inside
+
+
+access-list 10 permit 10.10.10. 0.0.0.255
+ip nat inside source list 10 interface ethernet0/0 overload
+
+
 -----------------------
 
 
@@ -2260,6 +2283,58 @@ metricbeat setup -e
 
 systemctl enable --now  metricbeat.service
 ```
+
+### system modules and go to stack monitoring
+```sh
+# if you want to monitor your cluster you  have to enable elasticsearch-xpack module in metricbeat
+
+metricbeat modules enable elasticsearch-xpack
+vim /etc/metricbeat/modules.d/elasticsearch-xpack.yml
+-------
+- module: elasticsearch
+  metricsets:
+    - ccr
+    - cluster_stats
+    - enrich
+    - index
+    - index_recovery
+    - index_summary
+    - ingest_pipeline
+    - ml_job
+    - node
+    - node_stats
+    - pending_tasks
+    - security_stats
+    - shard
+  xpack.enabled: true
+  period: 10s
+  hosts: ["https://localhost:9200"]
+  username: "elastic"
+  password: "elastic"
+  #api_key: "foo:bar"
+  #scope: node
+  ssl.certificate_authorities: ["/etc/elasticsearch/certs/http_ca.crt"]
+-------
+
+
+systemctl restart metricbeat.service
+
+
+# create encryption key for kibana for encript rule and object
+openssl rand -hex 32
+
+vim /etc/kibana/kibana.yml
+----
+xpack.encryptedSavedObjects.encryptionKey: "540e72c4306ac213313e43bad53dd7414fbef2a98f9ee2cb62cae876bd0e7b04"
+----
+systemctl restart kibana
+
+
+# now go to stack monitoring
+```
+
+
+
 
 ### enable nginx module
 ```sh
@@ -7093,7 +7168,30 @@ PUT shop-orders-manual
 
 # Elastic Agent and Fleet
 
+`download integrations`
+
+https://epr.elastic.co/search
+
+https://epr.elastic.co/search?package=syslog_router&kibana.version=9.5.5
+
+https://epr.elastic.co/search?package=mqtt&kibana.version=9.5.5
+
+https://epr.elastic.co/epr/mqtt/mqtt-0.1.0.zip
+https://epr.elastic.co/epr/syslog_router/syslog_router-1.0.1.zip
+
+
+
+
+
+`agent policy`
+`integration`
+`output`
+`elastic-agent`
+``
+
+## Install fleet server
 ```sh
+
 
 # Generate encyption key for kibana
 /usr/share/kibana/bin/kibana-encryption-keys generate
@@ -7113,6 +7211,7 @@ systemctl restart kibana
 # add fleet server
 sudo ELASTIC_AGENT_FLAVOR=servers rpm -ivh elastic-agent-9.5.5-x86_64.rpm
 
+
 # after installation go to kibana and add fleet server
 
 elastic-agent enroll \
@@ -7121,6 +7220,12 @@ elastic-agent enroll \
   --fleet-server-policy=fleet-server-policy \
   --fleet-server-port=8220 \
   --fleet-server-es-insecure
+
+# fleet server api status
+curl -k https://localhost:8220/api/status | jq
+
+# debug elastic agent
+sudo elastic-agent status --output full
 
 
 # go to Fleet → Settings → Outputs → Edit default
@@ -7141,7 +7246,11 @@ systemctl restart elastic-agent
 elastic-agent status
 
 
-# add integration offline
+```
+
+## add integration offline
+how can we add integration in AirGapped env
+```sh
 vim /etc/kibana/kibana.yml
 --------
 xpack.fleet.isAirGapped: true
@@ -7159,8 +7268,11 @@ curl -k -X POST \
 
 
 # Integrations → Installed integrations (you can see system integration )
+```
 
 
+## install first agent
+```sh
 # now create new policy named Linux-Servers
 # click on this policy and add integration and select system
 # Fleet → Agents → Add agent
@@ -7175,23 +7287,251 @@ elastic-agent enroll \
   --insecure
 
 
+elastic-agent enroll \
+  --url=https://192.168.132.211:8220    \
+  --enrollment-token=eTFyUGFLSUJMMUl2WlI3OUNkbVU6SVBJVnVDdEROV2dvSzBKclc3Q1VIUQ== \
+  --insecure
+
 
 
 systemctl enable --now elastic-agent
 elastic-agent status
 
+sudo elastic-agent status --output full
+sudo elastic-agent inspect components --show-config
+
+ss -tan state established # show all established connection
+ss -tan | grep -i esta
+
+ss -ntlp  # show tcp socket which is in listening state
+
 # Observability → Infrastructure → Hosts
 # Analytics → Dashboards  (search Metrics System)
 
+
+# you can see your data stored in these dataview(logs-*, metrics-*)
+
+## 
 ```
-## integrations
-### filestream 
+
+#### simulate established connection
+```sh
+vim server.py
+------
+
+import socket
+
+server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+server.bind(("127.0.0.1", 9999))
+server.listen(1000)
+
+connections = []
+
+print("Server listening on port 9999...")
+
+while True:
+    conn, addr = server.accept()
+    connections.append(conn)
+    print(f"Connections: {len(connections)}")
+
+------
+
+vim client.py
+------
+
+
+import socket
+import time
+
+connections = []
+COUNT = 100
+
+for i in range(COUNT):
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.connect(("127.0.0.1", 9999))
+        connections.append(s)
+        print(f"Established: {len(connections)}")
+    except Exception as e:
+        print(e)
+        break
+
+print("All connections established. Press Ctrl+C to exit.")
+
+try:
+    while True:
+        time.sleep(1)
+except KeyboardInterrupt:
+    for s in connections:
+        s.close()
+
+
+------
+
+
+ss -nt state established
+
+
+```
+
+![alt text](img/image-1.png)
+
+```sh
+logger -t fleet-lab "Elastic Agent test message 001"
+tail -f /var/log/messages
+
+# search in kibana
+message : "Elastic Agent test message 001"
+```
+
+## install elastic-agent on windows
+
+```sh
+# run in powershell
+.\elastic-agent.exe install --url=https://FLEET_SERVER_IP:8220 --enrollment-token=TOKEN
+
+Get-Service Elastic-Agent
+
+& "C:\Program Files\Elastic\Agent\elastic-agent.exe" status
+
+
+```
+![alt text](img/1221.png)
+```sh
+host.name : "WIN-01" and event.code : "4625"
+
+
+eventcreate /T INFORMATION /ID 100 /L APPLICATION /SO FleetLab /D "Elastic Agent Windows Test"
+event.code : "100" and winlog.provider_name : "FleetLab"
+
+
+
+# you can find all agent ip address using below api
+GET .fleet-agents/_search
+{
+  "_source": [
+    "local_metadata.host.hostname",
+    "local_metadata.host.ip",
+    "policy_id"
+  ],
+  "size": 100
+}
+
+
+```
+## filestream(custom logs)
+####  Lab 01 — Read custom log
+```sh
+# path: /var/log/myapp/*.log
+# integration name: filestream custom log
+# namespace: saman
+# Dataset name: logsvc
+
+# for search
+data_stream.dataset : "logsvc"
+
+sudo mkdir -p /var/log/myapp
+sudo touch /var/log/myapp/app.log
+vim /var/log/myapp/app.log
+---------
+2026-12-13 00:10:01 INFO user=admin action=login status=success
+2026-12-13 00:10:02 ERROR user=ali action=login status=failed
+2026-12-13 00:10:03 WARN user=reza action=upload status=timeout
+----------
+
+
+## now add filestream integration
+
+
+echo "$(date '+%F %T') INFO user=admin action=login status=success" | sudo tee -a /var/log/myapp/app.log
+echo "$(date '+%F %T') ERROR user=ali action=login status=failed" | sudo tee -a /var/log/myapp/app.log
+
+
+# create ingest pipeline
+
+PUT _ingest/pipeline/myapp-pipeline
+{
+  "description": "Parse custom application logs",
+  "processors": [
+    {
+      "grok": {
+        "field": "message",
+        "patterns": [
+          "%{TIMESTAMP_ISO8601:app.timestamp} %{LOGLEVEL:log.level} user=%{NOTSPACE:user.name} action=%{NOTSPACE:event.action} status=%{NOTSPACE:app.status}"
+        ]
+      }
+    },
+    {
+      "date": {
+        "field": "app.timestamp",
+        "formats": ["yyyy-MM-dd HH:mm:ss"],
+        "timezone": "Asia/Tehran"
+      }
+    },
+    {
+      "set": {
+        "if": "ctx.app?.status == 'failed'",
+        "field": "event.outcome",
+        "value": "failure"
+      }
+    },
+    {
+      "set": {
+        "if": "ctx.app?.status == 'success'",
+        "field": "event.outcome",
+        "value": "success"
+      }
+    }
+  ]
+}
+
+# test pipeline
+
+POST _ingest/pipeline/myapp-pipeline/_simulate
+{
+  "docs": [
+    {
+      "_source": {
+        "message": "2026-12-13 00:10:02 ERROR user=ali action=login status=failed"
+      }
+    },
+    {
+      "_source": {
+        "message": "2026-12-13 00:10:03 INFO user=admin action=login status=success"
+      }
+    }
+  ]
+}
+
+
+GET logs-logsvc-saman/_count
+
+data_stream.dataset : "logsvc"
+
+
+echo "$(date '+%F %T') INFO user=admin action=login status=success" | sudo tee -a /var/log/myapp/app.log
+echo "$(date '+%F %T') ERROR user=ali action=login status=failed" | sudo tee -a /var/log/myapp/app.log
+
+
+
+```
+
+
+####  Lab 02 — Read custom log
 ```sh
 # create new policy and join your host to this policy
 
+# Integration name: python filestream
+# Namespace: test12
+# Dataset name: pythonapp
+#  Path: /var/log/pythonapp/*.log
+
+# filter in discover
+data_stream.dataset : "pythonapp"
 
 mkdir -p /opt/myapp
-mkdir -p /var/log/myapp
+mkdir -p /var/log/pythonapp/
 vim  /opt/myapp/app.py
 ---------
 import logging
@@ -7199,7 +7539,7 @@ import random
 import time
 
 logging.basicConfig(
-    filename="/var/log/myapp/application.log",
+    filename="/var/log/pythonapp/application.log",
     level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(message)s"
 )
@@ -7226,20 +7566,23 @@ python3 /opt/myapp/app.py
 
 # now assgin filestream integration to this policy
 
+data_stream.dataset : "pythonapp"
+
+
 ```
 ![alt text](img/20.png)
 
 ```sh
 
 # search in discover 
-# data_stream.dataset: "myapp"
-# data_stream.dataset: "myapp" and message: "ERROR"
+# data_stream.dataset: "pythonapp"
+# data_stream.dataset : "pythonapp" and message: "error"
 ```
 ![alt text](img/21.png)
 
 ```sh
 # now create ingest pipeline
-PUT _ingest/pipeline/myapp-pipeline
+PUT _ingest/pipeline/pythonapp-pipeline
 {
   "description": "Parse MyApp application logs",
   "processors": [
@@ -7274,17 +7617,428 @@ PUT _ingest/pipeline/myapp-pipeline
 
 ```sh
 # you can search 
-# data_stream.dataset: "myapp" and log.level: "ERROR"
-# data_stream.dataset: "myapp"
+# data_stream.dataset: "pythonapp" and log.level: "ERROR"
+# data_stream.dataset: "pythonapp"
 
 
+
+```
+####  Lab 03 — json log input
+```sh
+
+# Integration name: json filestream
+# Namespace: test13
+# Dataset name: jsonapp
+#  Path: /var/log/logjson/*.log
+
+# filter in discover
+data_stream.dataset : "jsonapp"
+
+
+mkdir -p /var/log/logjson
+sudo tee -a /var/log/logjson/app.log <<'EOF'
+{"timestamp":"2026-12-13T20:10:00Z","level":"ERROR","user":"admin","action":"login","status":"failed","source_ip":"192.168.10.20"}
+{"timestamp":"2026-12-13T20:11:00Z","level":"INFO","user":"ali","action":"logout","status":"success","source_ip":"192.168.10.30"}
+{"timestamp":"2026-12-13T20:12:00Z","level":"WARN","user":"reza","action":"upload","status":"timeout","source_ip":"192.168.10.40"}
+EOF
+
+
+
+PUT _ingest/pipeline/myapp-json-pipeline
+{
+  "processors": [
+    {
+      "json": {
+        "field": "message",
+        "target_field": "app"
+      }
+    },
+    {
+      "date": {
+        "field": "app.timestamp",
+        "formats": ["ISO8601"]
+      }
+    },
+    {
+      "rename": {
+        "field": "app.user",
+        "target_field": "user.name",
+        "ignore_missing": true
+      }
+    },
+    {
+      "rename": {
+        "field": "app.source_ip",
+        "target_field": "source.ip",
+        "ignore_missing": true
+      }
+    },
+    {
+      "rename": {
+        "field": "app.action",
+        "target_field": "event.action",
+        "ignore_missing": true
+      }
+    },
+    {
+      "set": {
+        "if": "ctx.app?.status == 'failed'",
+        "field": "event.outcome",
+        "value": "failure"
+      }
+    },
+    {
+      "set": {
+        "if": "ctx.app?.status == 'success'",
+        "field": "event.outcome",
+        "value": "success"
+      }
+    }
+  ]
+}
+
+```
+
+####  Lab 04 — Pipeline Failure Handling
+```sh
+
+# Integration name: custom log filestream
+# Namespace: test14
+# Dataset name: customlog
+#  Path: /var/log/customlog/*.log
+
+vim /var/log/customlog/app.log
+-----------
+2026-12-13 10:00:00 INFO user=admin action=login status=success
+2026-12-13 10:00:01 ERROR user=ali action=login status=failed
+THIS IS AN INVALID LOG
+------------
+
+
+
+PUT _ingest/pipeline/myapp-resilient
+{
+  "processors": [
+    {
+      "grok": {
+        "field": "message",
+        "patterns": [
+          "%{TIMESTAMP_ISO8601:app.timestamp} %{LOGLEVEL:log.level} user=%{NOTSPACE:user.name} action=%{NOTSPACE:event.action} status=%{NOTSPACE:app.status}"
+        ],
+        "on_failure": [
+          {
+            "set": {
+              "field": "error.message",
+              "value": "{{ _ingest.on_failure_message }}"
+            }
+          },
+          {
+            "set": {
+              "field": "event.kind",
+              "value": "pipeline_error"
+            }
+          },
+          {
+            "set": {
+              "field": "event.category",
+              "value": "configuration"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "set": {
+        "if": "ctx.app?.status == 'failed'",
+        "field": "event.outcome",
+        "value": "failure"
+      }
+    }
+  ]
+}
+
+
+
+
+POST _ingest/pipeline/myapp-resilient/_simulate
+{
+  "docs": [
+    {
+      "_source": {
+        "message": "2026-12-13 10:00:00 INFO user=admin action=login status=success"
+      }
+    },
+    {
+      "_source": {
+        "message": "2026-12-13 10:00:01 ERROR user=ali action=login status=failed"
+      }
+    },
+    {
+      "_source": {
+        "message": "THIS IS AN INVALID LOG"
+      }
+    }
+  ]
+}
+
+
+
+data_stream.dataset : "customlog"
+
+event.kind : "pipeline_error"
+error.message : *
 
 ```
 
 
 
 
-#### alerting
+
+
+####  Lab 05 — Read log from fortigate device
+```sh
+# add fortinet_fortigate integration using
+curl -k -X POST   -u elastic:elastic   -H 'Content-Type: application/zip'   -H 'kbn-xsrf: true'   http://192.168.132.210:5601/api/fleet/epm/packages   --data-binary @fortinet_fortigate-1.37.2.zip
+
+
+# create another policy called `syslog collector`
+
+# now add integration
+# Integration name: fortinet_fortigate log collector
+# Timezone: Asia/Tehran
+# Namespace: fortilog
+
+data_stream.dataset : "customlog"
+```
+![alt text](img/forti.png)
+
+```sh
+
+vim fortigate_simulator.py
+-------
+#!/usr/bin/env python3
+"""FortiGate-style Syslog simulator for UDP and TCP (RFC 6587 octet-counting).
+
+This generates synthetic, documentation-only events. It is not a FortiGate
+emulator and its fields/log IDs should be validated against the target
+FortiOS version and Elastic integration package.
+"""
+
+import argparse
+import random
+import signal
+import socket
+import sys
+import time
+from datetime import datetime, timezone, timedelta
+
+TZ = timezone(timedelta(hours=3, minutes=30))
+RUNNING = True
+
+
+def stop(_signum, _frame):
+    global RUNNING
+    RUNNING = False
+
+
+def fortigate_clock():
+    now = datetime.now(TZ)
+    return now.strftime("%Y-%m-%d"), now.strftime("%H:%M:%S"), int(time.time() * 1_000_000_000)
+
+
+def common_prefix(logid, log_type, subtype, level="notice"):
+    date, clock, eventtime = fortigate_clock()
+    return (
+        f'<190>date={date} time={clock} devname="FGT-LAB-01" '
+        f'devid="FGVM000000000001" eventtime={eventtime} tz="+0330" '
+        f'logid="{logid}" type="{log_type}" subtype="{subtype}" '
+        f'level="{level}" vd="root"'
+    )
+
+
+def traffic_log():
+    src = random.choice(["192.168.10.20", "192.168.10.30", "192.168.20.15", "192.168.20.25"])
+    dst = random.choice(["203.0.113.10", "198.51.100.20", "8.8.8.8"])
+    proto, service, port = random.choice([(6, "HTTPS", 443), (6, "HTTP", 80), (17, "DNS", 53), (6, "SSH", 22)])
+    action = random.choices(["accept", "deny"], weights=[75, 25])[0]
+    srcport = random.randint(20000, 60000)
+    transport = random.randint(20000, 60000)
+    return (
+        common_prefix("0000000013", "traffic", "forward") +
+        f' srcip={src} srcport={srcport} srcintf="LAN" srcintfrole="lan"'
+        f' dstip={dst} dstport={port} dstintf="WAN1" dstintfrole="wan"'
+        f' srccountry="Reserved" dstcountry="Reserved" sessionid={random.randint(100000, 999999)}'
+        f' proto={proto} action="{action}" policyid=10 policytype="policy"'
+        f' service="{service}" trandisp="snat" transip=203.0.113.5 transport={transport}'
+        f' duration={random.randint(1, 300)} sentbyte={random.randint(1000, 100000)}'
+        f' rcvdbyte={random.randint(1000, 500000)} sentpkt={random.randint(1, 100)}'
+        f' rcvdpkt={random.randint(1, 150)}'
+    )
+
+
+def utm_log():
+    return (
+        common_prefix("1059028704", "utm", "app-ctrl", "warning") +
+        f' eventtype="app-ctrl-all" srcip=192.168.10.30 dstip=198.51.100.20'
+        f' srcport=51432 dstport=443 srcintf="LAN" srcintfrole="lan"'
+        f' dstintf="WAN1" dstintfrole="wan" proto=6 service="HTTPS"'
+        f' appid=40568 app="HTTPS.BROWSER" appcat="Web.Client" action="block"'
+        f' policyid=15 sessionid={random.randint(100000, 999999)} apprisk="medium"'
+        f' msg="Application blocked by policy"'
+    )
+
+
+def system_event_log():
+    return (
+        common_prefix("0100032001", "event", "system") +
+        ' logdesc="System configuration changed" user="admin"'
+        ' ui="https(192.168.10.50)" action="Edit"'
+        ' cfgpath="firewall.policy" cfgobj="10" msg="Policy updated"'
+    )
+
+
+def vpn_log():
+    return (
+        common_prefix("0101039944", "event", "vpn") +
+        ' logdesc="IPsec phase 1 status changed" action="tunnel-up"'
+        ' remip=198.51.100.50 locip=203.0.113.5 vpntunnel="SITE-A-VPN" role="responder"'
+    )
+
+
+def auth_log():
+    return (
+        common_prefix("0100032001", "event", "system", "warning") +
+        ' logdesc="Admin login failed" user="admin"'
+        ' ui="https(192.168.10.99)" action="login" status="failed"'
+        ' reason="invalid_password"'
+    )
+
+
+EVENTS = [
+    ("TRAFFIC", traffic_log, 65),
+    ("UTM", utm_log, 15),
+    ("SYSTEM", system_event_log, 8),
+    ("VPN", vpn_log, 7),
+    ("AUTH", auth_log, 5),
+]
+
+
+def make_socket(protocol, host, port, timeout):
+    if protocol == "udp":
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.settimeout(timeout)
+        return sock
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.settimeout(timeout)
+    sock.connect((host, port))
+    return sock
+
+
+def send_event(sock, protocol, message):
+    payload = message.encode("utf-8")
+    if protocol == "udp":
+        sock.sendto(payload, DESTINATION)
+    else:
+        # RFC 6587 octet-counting: <MSG-LEN><SP><SYSLOG-MSG>
+        frame = str(len(payload)).encode("ascii") + b" " + payload
+        sock.sendall(frame)
+
+
+def main():
+    global DESTINATION
+    parser = argparse.ArgumentParser(description="Generate FortiGate-style Syslog over UDP or TCP.")
+    parser.add_argument("--host", default="127.0.0.1", help="Syslog collector IP/hostname")
+    parser.add_argument("--port", type=int, default=9514, help="Syslog collector port")
+    parser.add_argument("--protocol", choices=["udp", "tcp"], default="udp")
+    parser.add_argument("--interval", type=float, default=1.0, help="Seconds between events")
+    parser.add_argument("--timeout", type=float, default=5.0, help="TCP connect/send timeout")
+    parser.add_argument("--count", type=int, default=0, help="Stop after N events; 0 means unlimited")
+    parser.add_argument("--seed", type=int, default=None, help="Optional random seed for repeatable event selection")
+    args = parser.parse_args()
+
+    if args.port < 1 or args.port > 65535:
+        parser.error("--port must be between 1 and 65535")
+    if args.interval < 0:
+        parser.error("--interval cannot be negative")
+    if args.count < 0:
+        parser.error("--count cannot be negative")
+    if args.seed is not None:
+        random.seed(args.seed)
+
+    DESTINATION = (args.host, args.port)
+    signal.signal(signal.SIGINT, stop)
+    signal.signal(signal.SIGTERM, stop)
+
+    sock = None
+    sent = 0
+    print(f"FortiGate-style Syslog simulator: {args.protocol.upper()}")
+    print(f"Destination: {args.host}:{args.port}")
+    if args.protocol == "tcp":
+        print("Framing: RFC 6587 octet-counting")
+
+    try:
+        if args.protocol == "udp":
+            sock = make_socket("udp", args.host, args.port, args.timeout)
+
+        while RUNNING and (args.count == 0 or sent < args.count):
+            event_name, generator, _weight = random.choices(EVENTS, weights=[e[2] for e in EVENTS])[0]
+            message = generator()
+
+            if args.protocol == "tcp":
+                if sock is None:
+                    try:
+                        sock = make_socket("tcp", args.host, args.port, args.timeout)
+                        print("[INFO] TCP connection established")
+                    except OSError as exc:
+                        print(f"[WARN] TCP connect failed: {exc}; retrying in 3s", file=sys.stderr)
+                        time.sleep(3)
+                        continue
+
+            try:
+                send_event(sock, args.protocol, message)
+                sent += 1
+                print(f"[{sent:06d}] [{event_name}] {message}", flush=True)
+            except OSError as exc:
+                print(f"[WARN] Send failed: {exc}", file=sys.stderr)
+                if args.protocol == "tcp" and sock is not None:
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
+                    sock = None
+                time.sleep(1)
+                continue
+
+            if args.interval:
+                time.sleep(args.interval)
+
+    finally:
+        if sock is not None:
+            sock.close()
+        print(f"Stopped. Events sent: {sent}")
+
+
+if __name__ == "__main__":
+    main()
+
+-------
+
+python3 fortigate_simulator.py --host 192.168.10.50 --port 9514 --protocol tcp
+
+# search in discover
+data_stream.dataset : "fortinet_fortigate.log"
+fortinet.firewall.subtype : "vpn"
+event.reason :"invalid_password" 
+
+```
+
+
+
+
+
+
+# alerting
 ```sh
 # create index for storing alerts
 PUT custom-alerts
