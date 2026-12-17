@@ -8032,13 +8032,30 @@ if __name__ == "__main__":
 python3 fortigate_simulator.py --host 192.168.10.50 --port 9514 --protocol tcp
 
 # search in discover
-data_stream.dataset : "fortinet_fortigate.log"
-fortinet.firewall.subtype : "vpn"
-event.reason :"invalid_password" 
+tags: "fortinet-fortigate" 
 
 ```
 
+## Fleet server HA
+```sh
 
+# show the fleet server and output for specific agent
+sudo elastic-agent inspect | less
+ss -atn state established | grep 8220
+
+
+sudo ELASTIC_AGENT_FLAVOR=servers rpm -ivh elastic-agent-9.5.5-x86_64.rpm
+
+
+elastic-agent enroll \
+  --fleet-server-es=https://192.168.132.210:9200 \
+  --fleet-server-service-token=AAEAAWVsYXN0aWMvZmxlZXQtc2VydmVyL3Rva2VuLTE3OTc1Mjc3Mzg1ODQ6djlibmFmc25RdzI5d3dyVTk5MHFVUQ \
+  --fleet-server-policy=fleet-server-policy \
+  --fleet-server-port=8220 \
+  --fleet-server-es-insecure
+
+
+```
 
 
 
