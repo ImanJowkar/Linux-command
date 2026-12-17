@@ -7215,11 +7215,17 @@ sudo ELASTIC_AGENT_FLAVOR=servers rpm -ivh elastic-agent-9.5.5-x86_64.rpm
 # after installation go to kibana and add fleet server
 
 elastic-agent enroll \
-  --fleet-server-es=https://172.16.30.242:9200 \
-  --fleet-server-service-token=AAEAAWVsYXN0aWMvZmxlZXQtc2VydmVyL3Rva2VuLTE3OTQ2NjM3NDQ1NDM6M2wxNzdiRDRSOU9xQVVfcjhmQ0pHZw \
+  --fleet-server-es=https://192.168.132.210:9200 \
+  --fleet-server-service-token=AAEAAWVsYXN0aWMvZmxlZXQtc2VydmVyL3Rva2VuLTE3OTc0NDQyMzE5Mjk6eElYVjM4b1FRcDI4QkpmTWFCTTBRZw \
   --fleet-server-policy=fleet-server-policy \
   --fleet-server-port=8220 \
   --fleet-server-es-insecure
+
+
+
+
+
+
 
 # fleet server api status
 curl -k https://localhost:8220/api/status | jq
@@ -7289,9 +7295,8 @@ elastic-agent enroll \
 
 elastic-agent enroll \
   --url=https://192.168.132.211:8220    \
-  --enrollment-token=eTFyUGFLSUJMMUl2WlI3OUNkbVU6SVBJVnVDdEROV2dvSzBKclc3Q1VIUQ== \
+  --enrollment-token=c1NramdLSUJadnBhdFhWVUlvTzI6eWJfSmVBbEV2U3ROMEYzTnoyZER1dw== \
   --insecure
-
 
 
 systemctl enable --now elastic-agent

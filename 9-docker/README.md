@@ -1,7 +1,50 @@
-# Docker command
+# Docker 
+
+## docker installation
+### ubuntu
+```sh
+for pkg in docker.io docker-doc docker-compose podman-docker containerd runc; do
+  sudo apt remove -y $pkg
+done
+
+sudo apt update
+sudo apt install -y ca-certificates curl gnupg
+
+
+
+sudo install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://docker-ce.parmincloud.ir/gpg | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg
+sudo chmod a+r /etc/apt/keyrings/docker.gpg
+
+
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://docker-ce.parmincloud.ir/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
+
+
+sudo apt update
+sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+
 
 ```
-docker run -it --user=1001 ubuntu bash
+
+### rhel
+```sh
+sudo dnf install -y dnf-plugins-core
+sudo mkdir -p /etc/pki/rpm-gpg
+curl -fsSL https://docker-ce.parmincloud.ir/gpg | sudo tee /etc/pki/rpm-gpg/RPM-GPG-KEY-parmin-docker > /dev/null
+
+
+sudo tee /etc/yum.repos.d/docker-ce.repo > /dev/null <<'EOF'
+[docker-ce-stable]
+name=Docker CE Stable
+baseurl=https://docker-ce.parmincloud.ir/rhel/$releasever/$basearch/stable
+enabled=1
+gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-parmin-docker
+EOF
+
+
+sudo dnf install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo systemctl enable --now docker
 
 ```
 
@@ -22,80 +65,23 @@ docker has 2 components: 1-cli, 2-daemon
 
 ## what is docker image
 It is a template that will have all the dependencies along with your application binaries.
-this is image should not have any sources code or unwanted dependencies.
-
-
-## what is docker container
-running instance of a docker image, or is an isolated process running in an isolated environment created by cgroups and namespace. the processes running within this container are visible to your host machine, but the process that runs in host machine is not visible in docker container.
-
-## what is cgroups & namespace
-namespace provide the container necessary resources like storage, network, file system, ...
-cgroups provide resources like RAM, CPU. so with cgroups and namespaces your container are usually created.
-
-
-## what is container Runtime environment
-container runtime environment is also known as container engine which is responsible for creating containers. Runtime uses cgroups and namespaces to create isolated environment for running containers.
-
-
-## What is difference between VMs and Docker
-![imag5](images/5.png)
-
-
-## list some important docker command
-
-```
-docker --version
-docker info
-docker df
-docker events
-docker system prune
-docker volume prune
-
-docker image inspect image_name
-docker login https://hub.docker.com
-
-usermod -aG docker <USER>
-newgrp docker
-
-docker cp <host_address> container_name:/tmp  #copy a file from host to a container
-docker cp container_name:/tmp/web.conf .      # copy a file from container to host
-
-
-# backup
-tar -zcvf docker-backup-$(date +%s).tar.gz /var/lib/docker
-
-
-
-docker stats
-docker top container_name
-
-
-
-docker container run --name container_name -e test=devops -e pass=password nginx:latest
-docker run --name container_name --env-from=env.txt nginx:latest
-
-
-
-----
-docker network create net1
-docker network create net2
-
-docker run -itd --name web1 --net net1 nginx:latest
-docker run -itd --name web2 --net net2 nginx:latest
-
-docker network connect net1 web2
 
 
 
 
+## working with docker
+
+```sh
 
 
 
 
 ```
+
+
 
 ## how do you check the total size occupied by docker home
-```
+```sh
 docker system df
 ```
 
@@ -123,7 +109,7 @@ RUN run when building image, but CMD run when running a container
 
 
 ## Tip
-```
+```sh
 ARG TAG
 FROM nginx:$TAG
 
@@ -139,7 +125,7 @@ yes, but last one will run when we start a container.
 
 ## what is docker network
 it will enable networking between your containers. whenever you install docker, docker0(bridge) will create.
-```
+```sh
 docker network create net1
 docker network create net2
 
@@ -149,7 +135,7 @@ docker network connect net1 container_name
 
 
 ## what is the use of --net-alias or --network-alias ?
-```
+```sh
 # This is a kind of load balancing.
 docker run --name c1 --net-alias c
 docker run --name c2 --net-alias c
@@ -174,7 +160,7 @@ docker-compose -f docker-compoes.jso up -d
 
 
 ## what is ONBUILD instructions in Dockerfile
-```
+```sh
 
 
 
