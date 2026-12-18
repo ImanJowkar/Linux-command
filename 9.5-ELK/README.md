@@ -8058,113 +8058,7 @@ elastic-agent enroll \
 ```
 
 
-
-
-# alerting
-```sh
-# create index for storing alerts
-PUT custom-alerts
-{
-  "mappings": {
-    "properties": {
-      "rule_id": {
-        "type": "keyword"
-      },
-      "rule_name": {
-        "type": "keyword"
-      },
-      "alert_id": {
-        "type": "keyword"
-      },
-      "alert_uuid": {
-        "type": "keyword"
-      },
-      "alert_status": {
-        "type": "keyword"
-      },
-      "notification_status": {
-        "type": "keyword"
-      },
-      "message": {
-        "type": "text"
-      },
-      "created_at": {
-        "type": "date"
-      },
-      "sent_at": {
-        "type": "date"
-      },
-      "retry_count": {
-        "type": "integer"
-      }
-    }
-  }
-}
-
-# now create index connector
-Stack Management → Connectors → Create connector
-
-# choose index type
-```
-![alt text](img/23.png)
-```sh
-# now create rule
-Stack Management → Rules → Create rule
-
-# type: -> Index threshold
-
-```
-
-![alt text](img/24.png)
-
-![alt text](img/25.png)
-
-
-
-
-```sh
-# define Active Action
-{
-  "rule_id": "{{rule.id}}",
-  "rule_name": "{{rule.name}}",
-  "alert_id": "{{alert.id}}",
-  "alert_uuid": "{{alert.uuid}}",
-  "alert_status": "active",
-  "notification_status": "pending",
-  "message": "{{context.message}}",
-  "created_at": "{{date}}",
-  "retry_count": 0
-}
-
-```
-![alt text](img/26.png)
-
-
-```sh
-# define Recovery Action
-{
-  "rule_id": "{{rule.id}}",
-  "rule_name": "{{rule.name}}",
-  "alert_id": "{{alert.id}}",
-  "alert_uuid": "{{alert.uuid}}",
-  "alert_status": "resolved",
-  "notification_status": "pending",
-  "message": "Alert recovered: {{rule.name}}",
-  "created_at": "{{date}}",
-  "retry_count": 0
-}
-```
-![alt text](img/27.png)
-![alt text](img/28.png)
-![alt text](img/29.png)
-
-
-
-
-
-
-
-### Docker integrations in elastic agent
+## Docker integrations in elastic agent
 ```sh
 add docker integration to policy 
 
@@ -8175,7 +8069,7 @@ add docker integration to policy
 ![alt text](img/31.png)
 
 
-#### Nginx
+## Nginx integration
 ```sh
 
 vim /etc/nginx/conf.d/monitoring.conf
@@ -8216,40 +8110,206 @@ done
 
 ![alt text](img/33.png)
 
-#### Elastic Defend
+
+
+
+# alerting
+
+## Alerting example - 1 
+```sh
+
+vim payment-monitor.sh
+--------
+#!/bin/bash
+
+LOG_FILE="/tmp/payment.log"
+
+SERVICES=("payment-api" "auth-api" "order-api")
+
+while true
+do
+    TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+    SERVICE=${SERVICES[$RANDOM % ${#SERVICES[@]}]}
+
+    RANDOM_NUMBER=$((RANDOM % 10))
+
+    if [ "$RANDOM_NUMBER" -lt 6 ]; then
+        LEVEL="INFO"
+        MESSAGE="Request processed successfully"
+
+    elif [ "$RANDOM_NUMBER" -lt 8 ]; then
+        LEVEL="WARNING"
+        MESSAGE="Response time is higher than expected"
+
+    else
+        LEVEL="ERROR"
+        MESSAGE="Database connection refused"
+    fi
+
+    echo "$TIMESTAMP [$LEVEL] service=$SERVICE message=\"$MESSAGE\"" \
+        >> "$LOG_FILE"
+
+    sleep 5
+done
+-------
+
+chmod +x payment-monitor.sh
+./payment-monitor.sh
+
+tail -f /tmp/payment.log
+
+# create ingest pipeline
+
+PUT _ingest/pipeline/payment-log-pipeline
+{
+  "description": "Parse raw Bash application logs",
+  "processors": [
+    {
+      "grok": {
+        "field": "message",
+        "patterns": [
+          "%{TIMESTAMP_ISO8601:log_timestamp} \\[%{LOGLEVEL:log.level}\\] service=%{NOTSPACE:service.name} message=\"%{GREEDYDATA:event.original_message}\""
+        ]
+      }
+    },
+    {
+      "date": {
+        "field": "log_timestamp",
+        "formats": ["ISO8601"],
+        "target_field": "@timestamp"
+      }
+    },
+    {
+      "set": {
+        "field": "event.dataset",
+        "value": "payment.monitoring"
+      }
+    },
+    {
+      "remove": {
+        "field": "log_timestamp"
+      }
+    }
+  ]
+}
+
+
+# now read this log using elastic agent (filestream integration)
+# path: /tmp/payment.log
+# integration name: filestream custom log for alert
+# namespace: custom_alert
+# Dataset name: alertsvc
+
+# for search
+data_stream.dataset : "alertsvc"
+
+
+# now test in discover
+data_stream.dataset : "alertsvc"  and log.level : "ERROR" AND service.name : "payment-api"
+
+```
+create rule for detecting problem
+
+![alt text](img/alert20.png)
+choose elasticsearch query
+![alt text](img/alert21.png)
+![alt text](img/alert22.png)
+
+
+
 ```sh
 
 
-elastic-agent status --output full
-whoami
-id
-uname -a
-ls -la /tmp
 
+
+# create index for storing alerts
+PUT custom-alerts
+{
+  "mappings": {
+    "properties": {
+      "rule_id": {
+        "type": "keyword"
+      },
+      "rule_name": {
+        "type": "keyword"
+      },
+      "alert_id": {
+        "type": "keyword"
+      },
+      "alert_uuid": {
+        "type": "keyword"
+      },
+      "alert_status": {
+        "type": "keyword"
+      },
+      "notification_status": {
+        "type": "keyword"
+      },
+      "message": {
+        "type": "text"
+      },
+      "created_at": {
+        "type": "date"
+      },
+      "sent_at": {
+        "type": "date"
+      },
+      "retry_count": {
+        "type": "integer"
+      }
+    }
+  }
+}
+
+
+
+# now create index connector
+# Stack Management → Connectors
 ```
 
+![alt text](img/alert23.png)
+![alt text](img/alert24.png)
 
-
-## fleet HA
 ```sh
-# this time we use ubuntu server
-# install fleet server in new server
-sudo ELASTIC_AGENT_FLAVOR=servers dpkg -i elastic-agent-9.5.5-amd64.deb
+
+# connector_name: Elastic Notification Service
+# connector_id: Elastic Notification Service
+# Write to index: custom-alerts
 
 
-elastic-agent enroll \
-  --fleet-server-es=https://172.16.30.242:9200 \
-  --fleet-server-service-token=AAEAAWVsYXN0aWMvZmxlZXQtc2VydmVyL3Rva2VuLTE3OTQ4MTgzNTE5ODM6MHh2OEpxN09TUjJaSHR5a0xwMmdJZw \
-  --fleet-server-policy=fleet-server-policy \
-  --fleet-server-port=8220 \
-  --fleet-server-es-insecure
-
-sudo systemctl enable --now elastic-agent
-
-
+# now go to rule and update active and recovery actions
+# define Active Action
+{
+  "rule_id": "{{rule.id}}",
+  "rule_name": "{{rule.name}}",
+  "alert_id": "{{alert.id}}",
+  "alert_uuid": "{{alert.uuid}}",
+  "alert_status": "active",
+  "notification_status": "pending",
+  "message": "{{context.message}}",
+  "created_at": "{{date}}",
+  "retry_count": 0
+}
 
 ```
-![alt text](img/40.png)
+![alt text](img/26.png)
+
+
+```sh
+# define Recovery Action
+{
+  "rule_id": "{{rule.id}}",
+  "rule_name": "{{rule.name}}",
+  "alert_id": "{{alert.id}}",
+  "alert_uuid": "{{alert.uuid}}",
+  "alert_status": "resolved",
+  "notification_status": "pending",
+  "message": "Alert recovered: {{rule.name}}",
+  "created_at": "{{date}}",
+  "retry_count": 0
+}
+```
+
 
 
 
@@ -8935,6 +8995,23 @@ FROM training-api-monitoring
 
 
 ```
+
+
+
+# Elastic Defend
+```sh
+
+
+elastic-agent status --output full
+whoami
+id
+uname -a
+ls -la /tmp
+
+```
+
+
+
 
 # kibana spaces
 
