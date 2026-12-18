@@ -2735,22 +2735,8 @@ systemctl restart auditbeat
 
 
 
-# Sending notification 
-
-Kibana Alerting + Index Connector + n8n 
 
 
-![alt text](img/2.png)
-```sh
-# on kibana server create encryption key
-/usr/share/kibana/bin/kibana-encryption-keys generate
-vim /etc/kibana/kibana.yml
-----
-xpack.encryptedSavedObjects.encryptionKey: "YOUR_GENERATED_KEY"
-----
-systemctl restart kibana
-
-```
 
 # keystore
 ```sh
@@ -4817,7 +4803,7 @@ bash app.sh
 
 
 
-# Examples
+
 ## Example - 1.1 - Read Bind9 log and sending logs to elastic with extracting date
 ```sh
 
@@ -5357,6 +5343,8 @@ for i in range(500):
 
 
 ```
+
+
 
 # Clustering
 ## add node to cluster
@@ -7128,6 +7116,8 @@ GET _nodes/NODE_NAME/stats/jvm,os,fs
 
 ```
 
+
+
 # import data into elastic search
 ![alt text](img/18.png)
 ```sh
@@ -8118,6 +8108,22 @@ done
 ## Alerting example - 1 
 ```sh
 
+
+Kibana Alerting + Index Connector + n8n 
+
+![alt text](img/2.png)
+
+# on kibana server create encryption key
+/usr/share/kibana/bin/kibana-encryption-keys generate
+vim /etc/kibana/kibana.yml
+----
+xpack.encryptedSavedObjects.encryptionKey: "YOUR_GENERATED_KEY"
+----
+systemctl restart kibana
+
+
+
+
 vim payment-monitor.sh
 --------
 #!/bin/bash
@@ -9045,7 +9051,7 @@ PUT _security/user/devops_user
 
 
 
-#  kibana dashboarding
+# kibana dashboarding
 
 ```sh
 # import visitor-interests
@@ -9221,3 +9227,13 @@ docker run -d \
 ```
 
 
+
+
+
+# Backup and Restore
+```sh
+
+
+
+
+```
