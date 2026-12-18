@@ -4572,7 +4572,6 @@ GET redis-test/_search
 # Examples
 ## Example - 1 - Read Bind9 log and sending logs to elastic without extracting date
 ```sh
-
 sudo dnf install -y bind bind-utils
 sudo systemctl enable --now named
 
@@ -5619,8 +5618,6 @@ elasticsearch.hosts: ["https://172.16.30.240:9200", "https://172.16.30.242:9200"
 **Goal:** All indexes whose names start with `students-` should have the same settings and mappings.
 
 ```sh
-
-
 PUT _index_template/students-template
 {
   "index_patterns": ["students-*"],
