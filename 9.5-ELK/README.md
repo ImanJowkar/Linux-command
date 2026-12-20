@@ -8588,8 +8588,10 @@ POST /_security/api_key
 ## step 2 - create workflow called "Elastic Notification Service"
 ## add below nodes
 # create Schedule Trigger (every 30s)
+```
 ![alt text](img/alert102.png)
 
+```sh
 
 ## add http request node (called "Get Pending Alerts")
 # Method: POST
