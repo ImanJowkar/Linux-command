@@ -5611,9 +5611,9 @@ elasticsearch.hosts: ["https://172.16.30.240:9200", "https://172.16.30.242:9200"
 ```
 
 
-# Index Template and data stream
 
 
+# examples
 ### example 0
 **Goal:** All indexes whose names start with `students-` should have the same settings and mappings.
 
@@ -5781,7 +5781,297 @@ GET test-app-002/_settings
 
 
 
-# ILM, Rollover
+
+
+# Component Template, Index Template, Rollover, ILM, Rollover and data stream
+
+```sh
+## Component Template
+
+PUT lab-cisco-000001
+{
+  "settings": {
+    "number_of_shards": 1,
+    "number_of_replicas": 0
+  },
+  "mappings": {
+    "properties": {
+      "@timestamp": {
+        "type": "date"
+      },
+      "hostname": {
+        "type": "keyword"
+      },
+      "source_ip": {
+        "type": "ip"
+      },
+      "severity": {
+        "type": "integer"
+      },
+      "message": {
+        "type": "text"
+      }
+    }
+  }
+}
+
+
+POST lab-cisco-000001/_doc
+{
+  "@timestamp": "2026-12-20T10:00:00Z",
+  "hostname": "router-01",
+  "source_ip": "192.168.10.50",
+  "severity": 5,
+  "message": "SSH login successful"
+}
+
+
+GET lab-cisco-000001/_settings
+GET lab-cisco-000001/_mapping
+
+# now assume you need these blow index in the future.
+lab-cisco-000001
+lab-cisco-000002
+lab-cisco-000003
+lab-cisco-000004
+
+# Do we need to define all the Mappings and Settings again for each index?
+# If we have 50 different projects and want some settings to be shared across all projects, how can we do that?
+
+
+# componenet template
+PUT _component_template/common-settings
+{
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0
+    }
+  }
+}
+
+PUT _component_template/common-mappings
+{
+  "template": {
+    "mappings": {
+      "properties": {
+        "@timestamp": {
+          "type": "date"
+        },
+        "hostname": {
+          "type": "keyword"
+        },
+        "message": {
+          "type": "text"
+        }
+      }
+    }
+  }
+}
+
+
+PUT _component_template/cisco-mappings
+{
+  "template": {
+    "mappings": {
+      "properties": {
+        "source_ip": {
+          "type": "ip"
+        },
+        "severity": {
+          "type": "integer"
+        },
+        "facility": {
+          "type": "keyword"
+        }
+      }
+    }
+  }
+}
+
+```
+
+
+
+![alt text](img/component-1.png)
+```sh
+## index template
+PUT _index_template/cisco-template
+{
+  "index_patterns": ["lab-cisco-*"],
+  "priority": 200,
+  "composed_of": [
+    "common-settings",
+    "common-mappings",
+    "cisco-mappings"
+  ]
+}
+
+PUT lab-cisco-000002
+
+# Is using a Component Template mandatory?
+
+# No. We can define the settings directly inside the Index Template.
+PUT _index_template/firewall-template
+{
+  "index_patterns": ["lab-firewall-*"],
+  "priority": 200,
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0
+    },
+    "mappings": {
+      "properties": {
+        "source_ip": {
+          "type": "ip"
+        },
+        "destination_ip": {
+          "type": "ip"
+        }
+      }
+    }
+  }
+}
+
+PUT testlab-firewall-12
+PUT lab-firewall-12
+
+
+
+## Rollover
+
+
+
+
+## Index Alias
+PUT products-v1
+{
+  "mappings": {
+    "properties": {
+      "name": { "type": "text" },
+      "price": { "type": "long" },
+      "category": { "type": "keyword" }
+    }
+  }
+}
+
+
+POST products-v1/_doc/1
+{
+  "name": "Laptop",
+  "price": 75000000,
+  "category": "computer"
+}
+
+POST products-v1/_doc/2
+{
+  "name": "Mouse",
+  "price": 1200000,
+  "category": "accessories"
+}
+
+
+POST _aliases
+{
+  "actions": [
+    {
+      "add": {
+        "index": "products-v1",
+        "alias": "products"
+      }
+    }
+  ]
+}
+
+
+GET products/_search
+
+
+GET _alias/products
+
+GET _cat/aliases/products?v
+
+
+
+# ILM
+
+
+# Policy name:	cisco-policy
+# Rollover size:	30 GB per primary shard
+# Rollover age:	7 days
+# Delete:	90 days after rollover
+
+
+
+PUT _ilm/policy/cisco-policy
+{
+  "policy": {
+    "phases": {
+      "hot": {
+        "actions": {
+          "rollover": {
+            "max_primary_shard_size": "30gb",
+            "max_age": "7d"
+          }
+        }
+      },
+      "delete": {
+        "min_age": "90d",
+        "actions": {
+          "delete": {}
+        }
+      }
+    }
+  }
+}
+
+
+```
+### example - 0
+![alt text](img/ext23.png)
+
+```sh
+
+vim cisco-lab.py
+-------
+import time
+import random
+from datetime import datetime, timezone
+
+while True:
+    timestamp = datetime.now(timezone.utc).isoformat()
+    hostname = random.choice(["router-01", "router-02"])
+    message = random.choice([
+        "SSH login successful",
+        "SSH login failed",
+        "Interface down",
+        "Interface up"
+    ])
+
+    log = f"{timestamp} {hostname} {message}"
+
+    with open("/var/log/cisco-lab.log", "a") as f:
+        f.write(log + "\n")
+
+    print(log)
+    time.sleep(2)
+-------
+
+
+
+
+
+
+
+
+
+
+```
+
+
+
+
 ### example - 1
 ```sh
 mkdir -p /var/log/myapp
@@ -6150,7 +6440,7 @@ GET logs-shop-production/_search
 
 
 
-### example 3 
+### example - 3 
 By default, Elasticsearch checks the ILM status every 10 minutes.
 ```sh
 # change ILM check to 5 seconds
@@ -6634,6 +6924,10 @@ PUT _cluster/settings
 }
 ```
 
+
+
+
+
 # Security and RBAC
 ```sh
 
@@ -6845,58 +7139,7 @@ DELETE _security/api_key
 
 ```
 
-# index Alias
-```sh
 
-PUT products-v1
-{
-  "mappings": {
-    "properties": {
-      "name": { "type": "text" },
-      "price": { "type": "long" },
-      "category": { "type": "keyword" }
-    }
-  }
-}
-
-
-POST products-v1/_doc/1
-{
-  "name": "Laptop",
-  "price": 75000000,
-  "category": "computer"
-}
-
-POST products-v1/_doc/2
-{
-  "name": "Mouse",
-  "price": 1200000,
-  "category": "accessories"
-}
-
-
-POST _aliases
-{
-  "actions": [
-    {
-      "add": {
-        "index": "products-v1",
-        "alias": "products"
-      }
-    }
-  ]
-}
-
-
-GET products/_search
-
-
-GET _alias/products
-
-GET _cat/aliases/products?v
-
-
-```
 
 
 # Reindex
@@ -8700,6 +8943,7 @@ https://tapi.bale.ai/bot<token>/getUpdates
 ![alt text](img/alert112.png)
 ![alt text](img/alert113.png)
 ![alt text](img/alert115.png)
+
 ```sh
 # step 7 - add http request node for Mark as Sent
 # Node Name: Mark as Sent
