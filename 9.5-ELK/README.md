@@ -8099,6 +8099,168 @@ done
 
 
 
+## promethues exporter and elastic-agent
+```sh
+python -m venv venv
+source venv/bin/activate
+
+pip3 install prometheus-client
+
+
+vim chrony_exporter.py
+------
+import subprocess
+import time
+
+from prometheus_client import start_http_server, REGISTRY
+from prometheus_client.core import GaugeMetricFamily, CounterMetricFamily
+
+
+class ChronyCollector:
+
+    def collect(self):
+
+        output = subprocess.check_output(
+            ["chronyc", "-n", "ntpdata"],
+            text=True,
+            timeout=10
+        )
+
+        gauge_fields = {
+            "Stratum": "stratum",
+            "Offset": "offset_seconds",
+            "Root delay": "root_delay_seconds",
+            "Root dispersion": "root_dispersion_seconds",
+            "Peer delay": "peer_delay_seconds",
+            "Peer dispersion": "peer_dispersion_seconds",
+            "Response time": "response_time_seconds",
+            "Jitter asymmetry": "jitter_asymmetry",
+            "Poll interval": "poll_interval",
+            "Precision": "precision",
+            "Leap status": "leap_status",
+            "Authenticated": "authenticated"
+        }
+
+        counter_fields = {
+            "Total TX": "tx",
+            "Total RX": "rx",
+            "Total valid RX": "valid_rx",
+            "Total good RX": "good_rx",
+            "Total kernel TX": "kernel_tx",
+            "Total kernel RX": "kernel_rx",
+            "Total HW TX": "hw_tx",
+            "Total HW RX": "hw_rx"
+        }
+
+        gauges = {
+            key: GaugeMetricFamily(
+                f"chrony_{name}",
+                f"Chrony {key}",
+                labels=["ntp_server"]
+            )
+            for key, name in gauge_fields.items()
+        }
+
+        counters = {
+            key: CounterMetricFamily(
+                f"chrony_{name}",
+                f"Chrony {key}",
+                labels=["ntp_server"]
+            )
+            for key, name in counter_fields.items()
+        }
+
+        leap_status = {
+            "Normal": 0,
+            "Insert second": 1,
+            "Delete second": 2,
+            "Not synchronised": 3
+        }
+
+        server = None
+
+        for line in output.splitlines():
+
+            if ":" not in line:
+                continue
+
+            key, value = line.split(":", 1)
+            key = key.strip()
+            value = value.strip()
+
+            if key == "Remote address":
+                server = value.split()[0]
+                continue
+
+            if server is None:
+                continue
+
+            try:
+                if key == "Leap status":
+                    gauges[key].add_metric(
+                        [server],
+                        leap_status.get(value, -1)
+                    )
+
+                elif key == "Authenticated":
+                    gauges[key].add_metric(
+                        [server],
+                        int(value == "Yes")
+                    )
+
+                elif key in gauges:
+                    gauges[key].add_metric(
+                        [server],
+                        float(value.split()[0])
+                    )
+
+                elif key in counters:
+                    counters[key].add_metric(
+                        [server],
+                        float(value.split()[0])
+                    )
+
+            except (ValueError, IndexError):
+                continue
+
+        yield from gauges.values()
+        yield from counters.values()
+
+
+REGISTRY.register(ChronyCollector())
+
+start_http_server(9105, addr="127.0.0.1")
+
+print("Chrony Exporter started on port 9105")
+
+while True:
+    time.sleep(60)
+-----
+
+python chrony_exporter.py
+
+curl 127.0.0.1:9105
+
+
+# now add prometheus integration to a policy
+# Integration name: chrony-monitoring
+# namespace: chrony
+# Hosts: 127.0.0.1:9105
+# Metrics Path: /metrics
+# Period: 60s
+# Metrics Filters Include: chrony_*
+# Rate Counters: disabled
+# Use Types: enabled
+
+
+
+```
+
+
+
+
+
+
 
 # alerting
 
@@ -8315,6 +8477,266 @@ PUT custom-alerts
 
 
 
+
+## Advance Alerting
+```sh
+PUT custom-alerts
+{
+  "mappings": {
+    "properties": {
+      "rule_id":             { "type": "keyword" },
+      "rule_name":           { "type": "keyword" },
+      "alert_id":            { "type": "keyword" },
+      "alert_uuid":          { "type": "keyword" },
+      "alert_status":        { "type": "keyword" },
+      "severity":            { "type": "keyword" },
+      "category":            { "type": "keyword" },
+      "resource":            { "type": "keyword" },
+      "message":             { "type": "text" },
+      "tags":                { "type": "keyword" },
+      "notification_status": { "type": "keyword" },
+      "created_at":          { "type": "date" },
+      "sent_at":             { "type": "date" },
+      "retry_count":         { "type": "integer" },
+      "last_error":          { "type": "text" },
+      "next_retry_at":       { "type": "date" }
+    }
+  }
+}
+
+
+Stack Management → Connectors → Create connector
+# Connector name: Elastic Notification Service
+# Index : custom-alerts
+# Execution time field: created_at
+# Refresh index: Disabled
+
+
+
+# action template
+## Active Action Template
+{
+  "rule_id": "{{rule.id}}",
+  "rule_name": "{{rule.name}}",
+  "alert_id": "{{alert.id}}",
+  "alert_uuid": "{{alert.uuid}}",
+  "alert_status": "active",
+  "severity": "high",
+  "category": "infrastructure",
+  "resource": "{{alert.id}}",
+  "message": "{{context.message}}",
+  "tags": ["linux", "cpu"],
+  "notification_status": "pending",
+  "retry_count": 0
+}
+```
+![alt text](img/alert99.png)
+
+```sh
+## Recovery Action Template
+
+{
+  "rule_id": "{{rule.id}}",
+  "rule_name": "{{rule.name}}",
+  "alert_id": "{{alert.id}}",
+  "alert_uuid": "{{alert.uuid}}",
+  "alert_status": "resolved",
+  "severity": "high",
+  "category": "infrastructure",
+  "resource": "{{alert.id}}",
+  "message": "Problem recovered: {{rule.name}}",
+  "tags": ["linux", "cpu"],
+  "notification_status": "pending",
+  "retry_count": 0
+}
+## n8n 
+```
+![alt text](img/alert100.png)
+```sh
+
+## create apikey for alert user
+
+POST /_security/api_key
+{
+  "name": "n8n-notification-service",
+  "role_descriptors": {
+    "notification_role": {
+      "cluster": [],
+      "indices": [
+        {
+          "names": ["custom-alerts"],
+          "privileges": ["read", "index"]
+        }
+      ]
+    }
+  }
+}
+
+## go to stack management and api key and see the apikey generated
+
+
+# n8n
+## step 1 - go to Credentials(create header auth credentail)
+# name: Authorization
+# value: ApiKey YOUR_ENCODED_KEY
+
+```
+
+![alt text](img/alert101.png)
+
+```sh
+## step 2 - create workflow called "Elastic Notification Service"
+## add below nodes
+# create Schedule Trigger (every 30s)
+![alt text](img/alert102.png)
+
+
+## add http request node (called "Get Pending Alerts")
+# Method: POST
+# URL: https://192.168.132.210:9200/custom-alerts/_search
+# Authentication: Generic Credential Type
+# Generic Auth Type: Header Auth
+# Send Body: Enabled
+# Body Content Type: JSON
+# this is the body
+{
+  "size": 100,
+  "seq_no_primary_term": true,
+  "query": {
+    "term": {
+      "notification_status": "pending"
+    }
+  },
+  "sort": [
+    {
+      "created_at": "asc"
+    }
+  ]
+}
+# Ignore SSL Issues (Insecure)
+
+```
+
+![alt text](img/alert103.png)
+![alt text](img/alert104.png)
+
+```sh
+## step 3  (add Split Out node)
+# Node
+# Field to Split Out: hits.hits
+# Include : No Other Fields
+
+```
+
+![alt text](img/alert105.png)
+
+```sh
+# step 4 - add another node for Claim Notification(add http requst node)
+# Name: Claim Notification
+# Method: POST
+# URL : https://192.168.132.210:9200/custom-alerts/_update/{{ $json._id }}?if_seq_no={{ $json._seq_no }}&if_primary_term={{ $json._primary_term }}
+# Authentication: Generic Credential Type
+# Generic Auth Type: Header Auth
+# Credential: Notification
+# Send Body: Enabled
+# Body Content Type: JSON
+{
+  "doc": {
+    "notification_status": "processing"
+  }
+}
+
+```
+
+![alt text](img/alert106.png)
+
+![alt text](img/alert107.png)
+
+![alt text](img/alert108.png)
+
+```sh
+# see the Claim Notification output
+
+```
+![alt text](img/alert109.png)
+```sh
+# Step 5 - create format message
+## add Edit Fields (Set)
+# Node Name: Format Message
+# Mode: Manual Mapping
+# notification_message
+```
+![alt text](img/alert110.png)
+
+```sh
+{{ $('Split Out').item.json._source.alert_status === 'active' ? '🔴 PROBLEM' : '🟢 RECOVERED' }}
+
+Rule: {{ $('Split Out').item.json._source.rule_name }}
+Severity: {{ $('Split Out').item.json._source.severity }}
+Category: {{ $('Split Out').item.json._source.category }}
+Resource: {{ $('Split Out').item.json._source.resource }}
+Message: {{ $('Split Out').item.json._source.message }}
+Time: {{ $('Split Out').item.json._source.created_at }}
+
+
+
+## step 6 - create a bot in bale and in n8n create creditail for bale
+
+```
+![alt text](img/alert111.png)
+
+```sh
+# now add telegram node in n8n
+# Node Name: Send Notification
+# Resource: Message
+# Operation: Send Message
+# Chat ID: <chat-id>
+# Text: {{ $json.notification_message }}
+
+https://tapi.bale.ai/bot<token>/getUpdates
+```
+![alt text](img/alert112.png)
+![alt text](img/alert113.png)
+![alt text](img/alert115.png)
+```sh
+# step 7 - add http request node for Mark as Sent
+# Node Name: Mark as Sent
+# Method: POST
+# Authentication: Header Auth
+# Send Body: Enabled
+# Body Content Type: JSON
+# URL: https://192.168.132.210:9200/custom-alerts/_update/{{ $('Split Out').item.json._id }}
+
+
+{
+  "doc": {
+    "notification_status": "sent",
+    "sent_at": "{{ $now.toUTC().toISO() }}"
+  }
+}
+
+
+```
+![alt text](img/alert114.png)
+
+```sh
+# step 8 - add http request node for Mark as Failed
+
+# Node Name: Mark as Failed
+# Method: POST
+# Authentication: Header Auth
+# Send Body: Enabled
+# Body Content Type: JSON
+# URL: https://192.168.132.210:9200/custom-alerts/_update/{{ $('Split Out').item.json._id }}
+
+# body
+{
+  "doc": {
+    "notification_status": "failed"
+  }
+}
+
+```
 
 
 
