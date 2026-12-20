@@ -8740,12 +8740,85 @@ https://tapi.bale.ai/bot<token>/getUpdates
 
 ```
 
+### Example-1 - cpu usage
+```sh
+# kql: data_stream.dataset : "system.cpu"
+ 
+# add below field to table
+## @timestamp
+## host.name
+## system.cpu.total.norm.pct
+```
+![alt text](img/graph1.png)
+
+```sh
+
+# create rule
+Stack Management → Rules → Create rule
+create rule type "Metric threshold"
 
 
 
 
+# Name:	High CPU Usage
+# Aggregation:	Average
+# Metric:	system.cpu.total.norm.pct
+# Condition:	Is above
+# Threshold:	0.8
+# Time window:	5 minutes
+# Check every:	1 minute
+# Group by:	host.name
+------------
+
+# WHEN	Average
+# OF Select a field	system.cpu.total.norm.pct
+# IS ABOVE	80
+# FOR THE LAST	5 minutes
+# Filter	data_stream.dataset : "system.cpu"
+# Group alerts by	host.name
+# If there is no data: Do nothing
 
 
+
+## Active Action Template
+{
+  "rule_id": "{{rule.id}}",
+  "rule_name": "{{rule.name}}",
+  "alert_id": "{{alert.id}}",
+  "alert_uuid": "{{alert.uuid}}",
+  "alert_status": "active",
+  "severity": "high",
+  "category": "infrastructure",
+  "resource": "{{context.group}}",
+  "message": "High CPU usage on {{context.group}}. Current value: {{context.value}}, Threshold: {{context.threshold}}",
+  "tags": ["linux", "cpu"],
+  "notification_status": "pending",
+  "retry_count": 0
+}
+
+## Recovery Action Template
+{
+  "rule_id": "{{rule.id}}",
+  "rule_name": "{{rule.name}}",
+  "alert_id": "{{alert.id}}",
+  "alert_uuid": "{{alert.uuid}}",
+  "alert_status": "resolved",
+  "severity": "high",
+  "category": "infrastructure",
+  "resource": "{{context.group}}",
+  "message": "CPU utilization on {{context.group}} has returned to normal. Current value: {{context.value}}",
+  "tags": ["linux", "cpu"],
+  "notification_status": "pending",
+  "retry_count": 0
+}
+
+
+
+dnf install stress-ng -y
+stress-ng --cpu 0 --cpu-load 95 --timeout 7m
+
+
+```
 
 # send you data or log into elasticsearch directly using python
 ```sh
