@@ -6028,6 +6028,9 @@ PUT _ilm/policy/cisco-policy
 
 
 ```
+
+
+
 ### example - 0
 ![alt text](img/ext23.png)
 
@@ -6059,8 +6062,205 @@ while True:
 -------
 
 
+# add filestream integration to that agent
+# name: cisco-lab
+# Log: file path: 	/var/log/cisco-lab.log
+# Dataset name: 	cisco_lab
+# Namespace: 	default
+# Ingest Pipeline: 	none
+
+data_stream.dataset :"cisco_lab" 
 
 
+PUT _ilm/policy/cisco-lab-policy
+{
+  "policy": {
+    "phases": {
+      "hot": {
+        "actions": {
+          "rollover": {
+            "max_age": "1m"
+          }
+        }
+      },
+      "delete": {
+        "min_age": "3m",
+        "actions": {
+          "delete": {}
+        }
+      }
+    }
+  }
+}
+
+
+
+```
+![alt text](img/ilm32.png)
+
+
+```sh
+# change ilm check
+PUT _cluster/settings
+{
+  "persistent": {
+    "indices.lifecycle.poll_interval": "10s"
+  }
+}
+
+
+# default setting for ilm checking
+PUT _cluster/settings
+{
+  "persistent": {
+    "indices.lifecycle.poll_interval": null
+  }
+}
+
+
+
+GET _data_stream/logs-cisco_lab-default
+
+
+GET _index_template/logs-cisco_lab
+
+```
+go to `logs-cisco_lab` index template
+![alt text](img/ilm3.png)
+
+to to edit and add
+![alt text](img/ilm4.png)
+
+```sh
+{
+  "index.lifecycle.name": "cisco-lab-policy"
+}
+
+# manuall rollover
+POST logs-cisco_lab-default/_rollover
+
+
+
+GET logs-cisco_lab-default/_ilm/explain
+DELETE .ds-logs-cisco_lab-default-2026.12.21-000001
+
+
+
+```
+
+## example - ----------11-----
+
+```sh
+vim app.py
+-------
+import time
+import random
+from datetime import datetime, timezone
+
+while True:
+    timestamp = datetime.now(timezone.utc).isoformat()
+
+    for device in ["cisco", "fortigate"]:
+        message = random.choice([
+            "Login successful",
+            "Login failed",
+            "Connection denied"
+        ])
+
+        with open(f"/var/log/{device}-test.log", "a") as f:
+            f.write(f"{timestamp} {device} {message}\n")
+
+    time.sleep(2)
+--------
+
+
+# add filestream integration
+# Name:	      cisco-test	              fortigate-test
+# Path:	      /var/log/cisco-test.log	  /var/log/fortigate-test.log
+# Dataset:	  cisco_test	              fortigate_test
+# Namespace:	default	                  default
+
+
+# now create two ilm
+PUT _ilm/policy/cisco-test-policy
+{
+  "policy": {
+    "phases": {
+      "hot": {
+        "actions": {
+          "rollover": {
+            "max_age": "1m"
+          }
+        }
+      },
+      "delete": {
+        "min_age": "3m",
+        "actions": {
+          "delete": {}
+        }
+      }
+    }
+  }
+}
+
+##############################################
+
+PUT _ilm/policy/fortigate-test-policy
+{
+  "policy": {
+    "phases": {
+      "hot": {
+        "actions": {
+          "rollover": {
+            "max_age": "2m"
+          }
+        }
+      },
+      "delete": {
+        "min_age": "5m",
+        "actions": {
+          "delete": {}
+        }
+      }
+    }
+  }
+}
+
+
+# now go to index template and change the ilm policy for each datastream
+# for cisco index template change 
+{
+  "index.lifecycle.name": "cisco-test-policy"
+}
+
+
+# for fortigate index template change 
+{
+  "index.lifecycle.name": "fortigate-test-policy"
+}
+
+
+
+# now rollover
+POST logs-cisco_test-default/_rollover
+POST logs-fortigate_test-default/_rollover
+
+
+
+PUT _cluster/settings
+{
+  "persistent": {
+    "indices.lifecycle.poll_interval": "10s"
+  }
+}
+
+
+PUT _cluster/settings
+{
+  "persistent": {
+    "indices.lifecycle.poll_interval": null
+  }
+}
 
 
 
@@ -6070,6 +6270,266 @@ while True:
 ```
 
 
+
+## Example ================= 22 ===================
+```sh
+# service               dataset             Namespace           ILM Policy
+# Cisco	                cisco_log	          network	            network-policy
+# Fortigate	            fortigate_log	      network	            network-policy
+# Nginx	                nginx_log	          application	        application-policy
+# MySQL	                mysql_log	          database	          application-policy
+
+vim app.py
+-----
+import time
+import random
+from datetime import datetime, timezone
+
+while True:
+    timestamp = datetime.now(timezone.utc).isoformat()
+
+    for service in ["cisco", "fortigate", "nginx", "mysql"]:
+        message = random.choice([
+            "Connection successful",
+            "Connection failed",
+            "Access denied"
+        ])
+
+        with open(f"/var/log/{service}-prod.log", "a") as f:
+            f.write(f"{timestamp} {service} {message}\n")
+
+    time.sleep(2)
+----
+
+# Name	        Dataset	                Namespace	            Path
+# cisco	        cisco_log	              network	              /var/log/cisco-prod.log
+# fortigate	    fortigate_log	          network	              /var/log/fortigate-prod.log
+# nginx	        nginx_log	              application	          /var/log/nginx-prod.log
+# mysql	        mysql_log	              database	            /var/log/mysql-prod.log
+
+
+# ILM for network 
+PUT _ilm/policy/network-policy
+{
+  "policy": {
+    "phases": {
+      "hot": {
+        "actions": {
+          "rollover": {
+            "max_primary_shard_size": "30gb",
+            "max_age": "7d"
+          }
+        }
+      },
+      "delete": {
+        "min_age": "90d",
+        "actions": {
+          "delete": {}
+        }
+      }
+    }
+  }
+}
+
+
+# ILM for application
+PUT _ilm/policy/application-policy
+{
+  "policy": {
+    "phases": {
+      "hot": {
+        "actions": {
+          "rollover": {
+            "max_age": "7d"
+          }
+        }
+      },
+      "delete": {
+        "min_age": "30d",
+        "actions": {
+          "delete": {}
+        }
+      }
+    }
+  }
+}
+
+```
+![alt text](img/ILM12.png)
+
+
+```sh
+
+
+{
+  "index.lifecycle.name": "network-policy"
+}
+
+
+
+{
+  "index.lifecycle.name": "application-policy"
+}
+
+
+
+POST logs-cisco_log-network/_rollover
+
+POST logs-fortigate_log-network/_rollover
+
+POST logs-nginx_log-application/_rollover
+
+POST logs-mysql_log-database/_rollover
+
+```
+
+## Example ------------- 33 ----------------------
+```sh
+
+
+PUT _ilm/policy/haproxy-policy
+{
+  "policy": {
+    "phases": {
+      "hot": {
+        "actions": {
+          "rollover": {
+            "max_age": "7d",
+            "max_primary_shard_size": "30gb"
+          }
+        }
+      },
+      "delete": {
+        "min_age": "30d",
+        "actions": {
+          "delete": {}
+        }
+      }
+    }
+  }
+}
+GET _ilm/policy/haproxy-policy
+
+
+
+# integration name
+# Dataset	              haproxy_log
+# Namespace	            application
+# Component Template	  logs-haproxy_log@custom
+# ILM Policy	          haproxy-policy
+
+PUT _component_template/logs-haproxy_log@custom
+{
+  "template": {
+    "settings": {
+      "index.lifecycle.name": "haproxy-policy"
+    }
+  }
+}
+
+<type>-<dataset>@custom
+
+# create integration in fleet
+# Setting	                    Value
+# Integration Name      	    haproxy-prod
+# Paths	                      /var/log/haproxy-prod.log
+# Dataset	                    haproxy_log
+# Namespace	                  application
+
+
+vim haproxy.py
+------
+
+import time
+import random
+from datetime import datetime, timezone
+
+while True:
+    timestamp = datetime.now(timezone.utc).isoformat()
+
+    message = random.choice([
+        "Backend connection successful",
+        "Backend connection failed",
+        "Backend server down"
+    ])
+
+    with open("/var/log/haproxy-prod.log", "a") as f:
+        f.write(f"{timestamp} haproxy {message}\n")
+
+    time.sleep(2)
+
+------
+
+GET logs-haproxy_log-application/_ilm/explain
+DELETE .ds-logs-cisco_lab-default-2026.12.21-000001
+
+```
+
+## Example ---------------- 44 ---------------------------
+
+```sh
+
+# Master Node
+node.roles: [master]
+
+# Data Node
+node.roles: [data_hot, data_warm, data_cold, data_content]
+
+# Ingest Node
+node.roles: [ingest, transform, ml, remote_cluster_client]
+
+
+
+node.roles: [data, data_cold]
+
+
+
+PUT _ilm/policy/ssh-policy
+{
+  "policy": {
+    "phases": {
+      "hot": {
+        "actions": {
+          "rollover": {
+            "max_age": "7d",
+            "max_primary_shard_size": "30gb"
+          },
+          "set_priority": {
+            "priority": 100
+          }
+        }
+      },
+      "warm": {
+        "min_age": "7d",
+        "actions": {
+          "readonly": {},
+          "forcemerge": {
+            "max_num_segments": 1
+          },
+          "set_priority": {
+            "priority": 50
+          }
+        }
+      },
+      "cold": {
+        "min_age": "30d",
+        "actions": {
+          "set_priority": {
+            "priority": 0
+          }
+        }
+      },
+      "delete": {
+        "min_age": "90d",
+        "actions": {
+          "delete": {}
+        }
+      }
+    }
+  }
+}
+
+```
 
 
 ### example - 1
@@ -6266,8 +6726,6 @@ systemctl restart filebeat
 GET _data_stream/logs-myapp-default
 
 
-
-
 cat >> /var/log/myapp/app.log << 'EOF'
 2026-11-08T22:30:00 INFO module=auth user=ali ip=10.0.0.5 msg=login success
 2026-11-08T22:30:10 DEBUG module=cache user=ali ip=10.0.0.5 msg=cache hit
@@ -6281,27 +6739,7 @@ java.sql.SQLException: Connection refused
 2026-11-08T22:32:30 ERROR module=api user=hamid ip=999.1.1.1 msg=bad request
 EOF
 
-# aggregate on log.level
-GET logs-myapp-default/_search
-{
-  "size": 0,
-  "aggs": {
-    "levels": { "terms": { "field": "log.level" } }
-  }
-}
 
-
-GET logs-myapp-default/_search
-{
-  "query": { "match_phrase": { "app.msg": "DEBUG mode enabled" } }
-}
-
-
-# find error logs
-GET logs-myapp-default/_search
-{
-  "query": { "exists": { "field": "error.message" } }
-}
 ```
 
 ### example - 2
@@ -6393,6 +6831,21 @@ vim /etc/filebeat/filebeat.yml
         add_error_key: true
 -----
 
+### example 
+{"level":"INFO" "order_id":123}
+
+
+# output
+{
+  "message": "{\"level\":\"INFO\" \"order_id\":123}",
+  "error": {
+    "type": "json",
+    "message": "Error decoding JSON: invalid character..."
+  }
+}
+
+
+
 
 filebeat test config
 systemctl restart filebeat
@@ -6416,24 +6869,6 @@ EOF
 
 
 GET _data_stream/logs-shop-production
-
-GET logs-shop-production/_search
-{
-  "size": 0,
-  "aggs": {
-    "by_status": { "terms": { "field": "status" } }
-  }
-}
-
-
-GET logs-shop-production/_search
-{
-  "size": 0,
-  "query": { "term": { "status": "paid" } },
-  "aggs": {
-    "total_sales": { "sum": { "field": "amount" } }
-  }
-}
 
 
 ```
@@ -6494,6 +6929,13 @@ PUT _ilm/policy/lab-ilm-policy
     }
   }
 }
+
+```
+
+
+
+
+```sh
 
 
 
@@ -6586,7 +7028,8 @@ PUT _cluster/settings
 
 ```
 
-### s3 storage for backup
+# Backup and restore
+# s3 storage for backup
 ```sh
 mkdir s3
 cd s3
@@ -9961,17 +10404,5 @@ docker run -d \
  -e N8N_SECURE_COOKIE=false \
  -v n8n_data:/home/node/.n8n \
  hub.hamdocker.ir/n8nio/n8n:2.32.5
-
-```
-
-
-
-
-
-# Backup and Restore
-```sh
-
-
-
 
 ```
