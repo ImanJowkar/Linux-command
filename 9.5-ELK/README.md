@@ -4569,6 +4569,186 @@ GET redis-test/_search
 ```
 
 
+# FluentBit
+```sh
+mkdir -p fluent-bit
+mkdir -p fluent-bit/config
+cd fluent-bit
+
+podman pull hub.hamdocker.ir/fluent/fluent-bit:5.2.2-amd64
+
+vim config/fluent-bit.yaml
+----------
+service:
+  flush: 1
+  log_level: info
+
+  storage.path: /fluent-bit/storage
+  storage.sync: normal
+  storage.checksum: on
+  storage.max_chunks_up: 128
+  storage.backlog.mem_limit: 50M
+
+pipeline:
+  inputs:
+    - name: http
+      listen: 0.0.0.0
+      port: 9880
+      storage.type: filesystem
+
+  filters:
+    - name: modify
+      match: metrics
+      add:
+        - environment production
+        - datacenter dc-01
+        - source_type simulator
+
+  outputs:
+    - name: stdout
+      match: "*"
+      format: json_lines
+
+    - name: es
+      match: metrics
+      host: 192.168.1.100
+      port: 9200
+      http_user: elastic
+      http_passwd: "${ES_PASSWORD}"
+      tls: on
+      tls.verify: off
+      index: lab-metrics
+      suppress_type_name: on
+      generate_id: on
+
+      retry_limit: no_limits
+      storage.total_limit_size: 1G
+----------
+vim docker-compose.yaml
+---------
+services:
+  fluent-bit:
+    image: hub.hamdocker.ir/fluent/fluent-bit:5.2.2-amd64
+    container_name: fluent-bit
+    restart: unless-stopped
+
+    ports:
+      - "9880:9880"
+    environment:
+      ES_PASSWORD: "${ES_PASSWORD}"
+    volumes:
+      - ./config/fluent-bit.yaml:/fluent-bit/etc/fluent-bit.yaml:ro,Z
+      - ./storage:/fluent-bit/storage:Z
+
+    command: ["-c", "/fluent-bit/etc/fluent-bit.yaml"]
+---------
+vim .env
+------
+ES_PASSWORD=YourPassword
+-----
+
+tree . -a
+.
+├── config
+│   └── fluent-bit.yaml
+├── docker-compose.yaml
+└── .env
+
+
+
+
+
+podman compose up -d
+
+curl -i -X POST http://localhost:9880/test \
+  -H 'Content-Type: application/json' \
+  -d '{"message":"Hello Fluent Bit"}'
+
+
+curl -i -X POST http://localhost:9880/metrics \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "hostname": "web-01",
+    "cpu": 85,
+    "memory": 72,
+    "status": "online"
+  }'
+
+curl -i -X POST http://localhost:9880/security \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "hostname": "linux-01",
+    "username": "root",
+    "source_ip": "192.168.10.20",
+    "action": "ssh_login",
+    "status": "failed"
+  }'
+
+
+python3 -m venv venv
+source venv/bin/activate
+pip install requests
+
+vim app.py
+------------------
+import requests
+import random
+import time
+from datetime import datetime, timezone
+
+URL = "http://localhost:9880/metrics"
+
+servers = [
+    "web-01",
+    "web-02",
+    "db-01",
+    "db-02",
+    "proxy-01"
+]
+
+while True:
+
+    data = {
+        "@timestamp": datetime.now(timezone.utc).isoformat(),
+        "hostname": random.choice(servers),
+        "cpu": random.randint(5, 100),
+        "memory": random.randint(10, 100),
+        "disk": random.randint(20, 95),
+        "status": random.choices(
+            ["online", "offline"],
+            weights=[95, 5]
+        )[0]
+    }
+
+    try:
+        response = requests.post(URL, json=data, timeout=5)
+        response.raise_for_status()
+
+        print(response.status_code, data)
+
+    except requests.exceptions.RequestException as e:
+        print(f"Error: {e}")
+
+    time.sleep(1)
+-------
+
+date -u -d '@1797879612.0880582' '+%F %T.%7N %Z'
+
+
+python app.py
+
+
+curl -s http://localhost:2020/api/v1/metrics | jq
+curl -s http://localhost:2020/api/v1/uptime | jq
+curl -s http://localhost:2020/api/v1/storage | jq
+
+curl -s http://localhost:2020/api/v1/health
+curl -s http://localhost:2020/api/v1/metrics/prometheus
+
+
+
+```
+
 # Examples
 ## Example - 1 - Read Bind9 log and sending logs to elastic without extracting date
 ```sh
@@ -5345,275 +5525,8 @@ for i in range(500):
 
 
 
-# Clustering
-## add node to cluster
-![img](img/3.png)
-### node 1 - 30.240
-```sh
-setenforce 0
 
-vim /etc/elasticsearch/elasticsearch.yml
------
-# comment below line
-# discovery.type: single-node
-
-cluster.name: my-elastic-cluster
-
-# add below line
-transport.host: 172.16.30.240
-discovery.seed_hosts: ["172.16.30.240:9300", "172.16.30.242:9300", "172.16.30.243:9300"]
-
------
-
-sudo chown root:elasticsearch /etc/elasticsearch/service_tokens
-sudo chmod 640 /etc/elasticsearch/service_tokens
-sudo systemctl restart elasticsearch
-
-curl --cacert /etc/elasticsearch/certs/http_ca.crt -u elastic https://172.16.30.240:9200/_cat/nodes?v
-# you have to see only one node
-
-# generate enrollment token 
-sudo /usr/share/elasticsearch/bin/elasticsearch-create-enrollment-token -s node
-
-# this is the outpub
-eyJ2ZXIiOiI4LjE0LjAiLCJhZHIiOlsiMTcyLjE2LjMwLjI0MDo5MjAwIl0sImZnciI6IjZiOTc1ZTMyMjg0NWYzNzFhZmE0Zjk5ZWQ3ZDBjNTFhYjIxMGUzNmY0ZjE1YjIyMWMyYmE2NDk1ZGE5NjQ0M2EiLCJrZXkiOiJfYVlMaWFFQjZrd01zMjVheUNpZzo0NnpWQzlMX0IxLUY1bHcwUzhEa193In0=
-
-
-```
-
-### node 2 - 30.242
-
-```sh
-
-setenforce 0
-# disable or config firewalld
-
-sudo /usr/share/elasticsearch/bin/elasticsearch-reconfigure-node --enrollment-token "eyJ2ZXIiOiI4LjE0LjAiLCJhZHIiOlsiMTcyLjE2LjMwLjI0MDo5MjAwIl0sImZnciI6IjZiOTc1ZTMyMjg0NWYzNzFhZmE0Zjk5ZWQ3ZDBjNTFhYjIxMGUzNmY0ZjE1YjIyMWMyYmE2NDk1ZGE5NjQ0M2EiLCJrZXkiOiJfYVlMaWFFQjZrd01zMjVheUNpZzo0NnpWQzlMX0IxLUY1bHcwUzhEa193In0"
-
-vim /etc/elasticsearch/elasticsearch.yml
-----
-
-cluster.name: my-elastic-cluster
-node.name: el-30.242
-network.host: 172.16.30.242
-discovery.seed_hosts: ["172.16.30.240:9300", "172.16.30.242:9300", "172.16.30.243:9300"]
----
-
-systemctl enable --now elasticsearch.service
-
-
-
-# on node one run call below api to see how many node you have in your cluster
-curl --cacert /etc/elasticsearch/certs/http_ca.crt -u elastic https://172.16.30.240:9200/_cat/nodes?v
-
-
-
-```
-### node 3 - 30.243
-
-```sh
-
-setenforce 0
-# disable or config firewalld
-
-
-sudo /usr/share/elasticsearch/bin/elasticsearch-reconfigure-node --enrollment-token "eyJ2ZXIiOiI4LjE0LjAiLCJhZHIiOlsiMTcyLjE2LjMwLjI0MDo5MjAwIl0sImZnciI6IjZiOTc1ZTMyMjg0NWYzNzFhZmE0Zjk5ZWQ3ZDBjNTFhYjIxMGUzNmY0ZjE1YjIyMWMyYmE2NDk1ZGE5NjQ0M2EiLCJrZXkiOiI5R2d1aWFFQmNUa1FkY0dFX2Y1Zjpwd01vZnZzVDI4UnM1OEZiSkM0Qll3In0="
-
-vim /etc/elasticsearch/elasticsearch.yml
-----
-
-cluster.name: my-elastic-cluster
-node.name: el-30.243
-network.host: 172.16.30.243
-discovery.seed_hosts: ["172.16.30.240:9300", "172.16.30.242:9300", "172.16.30.243:9300"]
----
-
-systemctl enable --now elasticsearch.service
-
-
-
-# on node one run call below api to see how many node you have in your cluster
-curl --cacert /etc/elasticsearch/certs/http_ca.crt -u elastic https://172.16.30.240:9200/_cat/nodes?v
-
-```
-
-
-
-
-
-# Node Roles
-```sh
-vim /etc/elasticsearch/elasticsearch.yml
-----
-node.roles: [master]
-node.roles: [data]
-node.roles: [master, data, data_hot, data_warm]
-
-----
-
-```
-
-
-## monitor nodes
-#### node1
-```sh
-
-curl --cacert /etc/elasticsearch/certs/http_ca.crt -u elastic 'https://172.16.30.240:9200/_cluster/health?pretty'
-
-# see master node
-curl --cacert /etc/elasticsearch/certs/http_ca.crt -u elastic 'https://172.16.30.240:9200/_cat/master?v'
-
-
-# see data nodes
-curl --cacert /etc/elasticsearch/certs/http_ca.crt -u elastic 'https://172.16.30.240:9200/_cat/nodes?v&h=ip,name,node.role,master&s=name'
-
-
-# only data nodes
-curl --cacert /etc/elasticsearch/certs/http_ca.crt -u elastic 'https://172.16.30.240:9200/_nodes/data:true?filter_path=nodes.*.name,nodes.*.roles&pretty'
-
-# only master eligibles
-curl --cacert /etc/elasticsearch/certs/http_ca.crt -u elastic 'https://172.16.30.240:9200/_nodes/master:true?filter_path=nodes.*.name,nodes.*.roles&pretty'
-
-
-sudo metricbeat modules list
-metricbeat modules enable elasticsearch
-
-
-
-## monitor elastic node with metricbeat using elastic module
-vim /etc/metricbeat/modules.d/elasticsearch.yml
-------
-- module: elasticsearch
-  xpack.enabled: true
-  period: 10s
-  scope: node
-  hosts: ["https://172.16.30.240:9200"]
-  username: "elastic"
-  password: "EMurj3nG10PFwXOjDYD_"
-  ssl.certificate_authorities:
-    - "/etc/elasticsearch/certs/http_ca.crt"
-  ssl.verification_mode: certificate
-
-------
-
-metricbeat test modules elasticsearch
-systemctl restart metricbeat
-
-```
-#### node2
-
-```sh
-rpm -i metricbeat-9.5.5-x86_64.rpm
-metricbeat modules enable elasticsearch
-
-vim /etc/metricbeat/metricbeat.yml
-------
-setup.kibana:
-  host: "http://172.16.30.241:5601"
-  username: "elastic"
-  password: "EMurj3nG10PFwXOjDYD_"
-
-
-output.elasticsearch:
-
-  hosts: ["172.16.30.240:9200","172.16.30.242:9200", "172.16.30.243:9200"]
-
-  preset: balanced
-
-  protocol: "https"
-
-  username: "elastic"
-  password: "EMurj3nG10PFwXOjDYD_"
-  ssl.verification_mode: none
---------
-
-
-## monitor elastic node with metricbeat using elastic module
-vim /etc/metricbeat/modules.d/elasticsearch.yml
-------
-- module: elasticsearch
-  xpack.enabled: true
-  period: 10s
-  scope: node
-  hosts: ["https://172.16.30.242:9200"] # specify metric collect from which node
-  username: "elastic"
-  password: "EMurj3nG10PFwXOjDYD_"
-  ssl.certificate_authorities:
-    - "/etc/elasticsearch/certs/http_ca.crt"
-  ssl.verification_mode: certificate
-------
-metricbeat test modules elasticsearch
-systemctl restart metricbeat
-
-
-```
-
-#### node3
-
-```sh
-rpm -i metricbeat-9.5.5-x86_64.rpm
-metricbeat modules enable elasticsearch
-
-
-
-vim /etc/metricbeat/metricbeat.yml
-------
-setup.kibana:
-  host: "http://172.16.30.241:5601"
-  username: "elastic"
-  password: "EMurj3nG10PFwXOjDYD_"
-
-
-output.elasticsearch:
-
-  hosts: ["172.16.30.240:9200","172.16.30.242:9200", "172.16.30.243:9200"]
-
-  preset: balanced
-
-  protocol: "https"
-
-  username: "elastic"
-  password: "EMurj3nG10PFwXOjDYD_"
-  ssl.verification_mode: none
---------
-
-
-## monitor elastic node with metricbeat using elastic module
-vim /etc/metricbeat/modules.d/elasticsearch.yml
-------
-- module: elasticsearch
-  xpack.enabled: true
-  period: 10s
-  scope: node
-  hosts: ["https://172.16.30.243:9200"] # specify metric collect from which node
-  username: "elastic"
-  password: "EMurj3nG10PFwXOjDYD_"
-  ssl.certificate_authorities:
-    - "/etc/elasticsearch/certs/http_ca.crt"
-  ssl.verification_mode: certificate
-
-------
-metricbeat test modules elasticsearch
-systemctl restart metricbeat
-
-```
-
-## reconfigure kibana
-```sh
-
-
-vim /etc/kibana/kibana.yml
-------
-elasticsearch.hosts: ["https://172.16.30.240:9200", "https://172.16.30.242:9200", "https://172.16.30.243:9200"]
-------
-
-
-```
-
-
-
-
-# examples
+# Index Template
 ### example 0
 **Goal:** All indexes whose names start with `students-` should have the same settings and mappings.
 
@@ -5649,6 +5562,11 @@ PUT _index_template/students-template
 
 
 GET _index_template/students-template
+
+
+POST _index_template/_simulate_index/students-2026
+POST _index_template/_simulate_index/students-2027
+
 
 # create index
 PUT students-2026
@@ -5692,9 +5610,8 @@ GET students-2026/_search
 ```
 
 ### example 1 - Priority in index template
+
 ```sh
-
-
 PUT _index_template/app-default-template
 {
   "index_patterns": ["app-*"],
@@ -5726,6 +5643,9 @@ PUT _index_template/app-production-template
 PUT app-test-001
 
 PUT app-prod-001
+
+POST _index_template/_simulate_index/app-test-001
+POST _index_template/_simulate_index/app-prod-001
 
 GET app-test-001/_settings
 
@@ -5776,10 +5696,6 @@ GET test-app-002/_settings
 
 
 ```
-
-
-
-
 
 
 
@@ -5996,12 +5912,10 @@ GET _cat/aliases/products?v
 
 # ILM
 
-
 # Policy name:	cisco-policy
 # Rollover size:	30 GB per primary shard
 # Rollover age:	7 days
 # Delete:	90 days after rollover
-
 
 
 PUT _ilm/policy/cisco-policy
@@ -6128,7 +6042,7 @@ GET _index_template/logs-cisco_lab
 go to `logs-cisco_lab` index template
 ![alt text](img/ilm3.png)
 
-to to edit and add
+go to edit and add
 ![alt text](img/ilm4.png)
 
 ```sh
@@ -6261,10 +6175,6 @@ PUT _cluster/settings
     "indices.lifecycle.poll_interval": null
   }
 }
-
-
-
-
 
 
 ```
@@ -6478,9 +6388,8 @@ node.roles: [data_hot, data_warm, data_cold, data_content]
 # Ingest Node
 node.roles: [ingest, transform, ml, remote_cluster_client]
 
-
-
 node.roles: [data, data_cold]
+
 
 
 
@@ -6528,6 +6437,89 @@ PUT _ilm/policy/ssh-policy
     }
   }
 }
+
+
+
+PUT _component_template/logs-ssh_log_monitoring@custom
+{
+  "template": {
+    "settings": {
+      "index.lifecycle.name": "ssh-policy"
+    }
+  }
+}
+
+
+# Integration Type:           custom file monitoring
+# Integration Name:      	    ssh-log-monitoring
+# Paths	                      /var/log/ssh-policy.log
+# Dataset	                    ssh_log_monitoring
+# Namespace	                  ssh
+
+
+
+
+
+
+vim /opt/ssh-policy.py
+----------
+
+import json
+import time
+import random
+from datetime import datetime, timezone
+
+log_file = "/var/log/ssh-policy.log"
+
+users = ["root", "admin", "iman", "backup", "monitoring"]
+
+source_ips = [
+    "192.168.10.20",
+    "192.168.10.30",
+    "192.168.10.40",
+    "10.10.10.50",
+    "10.10.10.60"
+]
+
+events = [
+    ("INFO", "success", "login_success", "SSH login successful"),
+    ("WARNING", "failure", "login_failed", "SSH authentication failed"),
+    ("ERROR", "failure", "root_denied", "Root login denied by policy"),
+    ("WARNING", "failure", "ip_blocked", "Source IP blocked by policy"),
+    ("ERROR", "failure", "policy_violation", "SSH security policy violation"),
+    ("INFO", "success", "disconnect", "SSH session disconnected")
+]
+
+while True:
+
+    level, outcome, action, message = random.choice(events)
+
+    log = {
+        "@timestamp": datetime.now(timezone.utc).isoformat(),
+        "log.level": level,
+        "event.outcome": outcome,
+        "event.action": action,
+        "user.name": random.choice(users),
+        "source.ip": random.choice(source_ips),
+        "destination.port": 22,
+        "service.name": "ssh",
+        "rule.name": "ssh-policy",
+        "message": message
+    }
+
+    with open(log_file, "a") as f:
+        f.write(json.dumps(log) + "\n")
+
+    print(json.dumps(log))
+
+    time.sleep(3)
+
+---------
+
+
+data_stream.dataset:"ssh_log_monitoring"  
+
+
 
 ```
 
@@ -6727,18 +6719,20 @@ GET _data_stream/logs-myapp-default
 
 
 cat >> /var/log/myapp/app.log << 'EOF'
-2026-11-08T22:30:00 INFO module=auth user=ali ip=10.0.0.5 msg=login success
-2026-11-08T22:30:10 DEBUG module=cache user=ali ip=10.0.0.5 msg=cache hit
-2026-11-08T22:30:20 INFO module=config user=admin ip=10.0.0.1 msg=DEBUG mode enabled
-2026-11-08T22:31:00 ERROR module=db user=reza ip=10.0.0.9 msg=connection failed
+2026-12-21T22:30:00 INFO module=auth user=ali ip=10.0.0.5 msg=login success
+2026-12-21T22:30:10 DEBUG module=cache user=ali ip=10.0.0.5 msg=cache hit
+2026-12-21T22:30:20 INFO module=config user=admin ip=10.0.0.1 msg=DEBUG mode enabled
+2026-12-21T22:31:00 ERROR module=db user=reza ip=10.0.0.9 msg=connection failed
 java.sql.SQLException: Connection refused
     at com.myapp.db.Pool.connect(Pool.java:42)
     at com.myapp.Main.run(Main.java:10)
-2026-11-08T22:31:30 WARN module=payment user=sara.k ip=192.168.1.20 msg=payment took 5 seconds
-2026-11-08T22:32:00 INFO module=auth user=ali msg=logout
-2026-11-08T22:32:30 ERROR module=api user=hamid ip=999.1.1.1 msg=bad request
+2026-12-21T22:31:30 WARN module=payment user=sara.k ip=192.168.1.20 msg=payment took 5 seconds
+2026-12-21T22:32:00 INFO module=auth user=ali msg=logout
+2026-12-21T22:32:30 ERROR module=api user=hamid ip=999.1.1.1 msg=bad request
 EOF
 
+
+service.environment :"production"
 
 ```
 
@@ -6846,7 +6840,6 @@ vim /etc/filebeat/filebeat.yml
 
 
 
-
 filebeat test config
 systemctl restart filebeat
 
@@ -6869,7 +6862,6 @@ EOF
 
 
 GET _data_stream/logs-shop-production
-
 
 ```
 
@@ -6929,14 +6921,6 @@ PUT _ilm/policy/lab-ilm-policy
     }
   }
 }
-
-```
-
-
-
-
-```sh
-
 
 
 PUT _index_template/lab-ilm-template
@@ -7029,7 +7013,7 @@ PUT _cluster/settings
 ```
 
 # Backup and restore
-# s3 storage for backup
+## s3 storage for backup
 ```sh
 mkdir s3
 cd s3
@@ -7109,265 +7093,332 @@ PUT _snapshot/silo-repo
 # test repository
 POST _snapshot/silo-repo/_verify
 
-
-# test repository connectivity 
-POST _snapshot/silo-repo/_analyze?blob_count=50&max_blob_size=50mb&timeout=300s 
-
-
-# create index
-PUT school-students
+```
+### example 1
+```sh
+PUT lab-backup-linux
 {
   "settings": {
     "number_of_shards": 1,
-    "number_of_replicas": 1
-  },
-  "mappings": {
-    "properties": {
-      "seq":        { "type": "long" },
-      "name":       { "type": "keyword" },
-      "city":       { "type": "keyword" },
-      "grade":      { "type": "integer" },
-      "created_at": { "type": "date" }
-    }
+    "number_of_replicas": 0
   }
 }
 
-
-dnf install python3-pip
-export PIP_INDEX_URL=https://package-mirror.liara.ir/repository/pypi/simple
-pip install requests
-vim gen.py
-----------
-import os
-import time
-import random
-from datetime import datetime, timezone
-
-import requests
-
-ES_URL = os.getenv("ES_URL", "https://192.168.85.190:9200")
-ES_USER = os.getenv("ES_USER", "elastic")
-ES_PASS = os.getenv("ES_PASS", "B2_LLhiy7y9jpWYipjao")
-CA_CERT = os.getenv("ES_CA_CERT", "")
-INDEX = "school-students"
-
-session = requests.Session()
-session.auth = (ES_USER, ES_PASS)
-session.verify = CA_CERT if CA_CERT else False
-session.headers["Content-Type"] = "application/json"
-
-NAMES = ["Ali", "Sara", "Reza", "Maryam", "Hossein", "Zahra", "Amir", "Neda"]
-CITIES = ["Tehran", "Shiraz", "Isfahan", "Tabriz", "Mashhad"]
+POST lab-backup-linux/_bulk?refresh=true
+{"index":{"_id":"1"}}
+{"hostname":"linux-01","cpu_usage":80,"status":"warning"}
+{"index":{"_id":"2"}}
+{"hostname":"linux-02","cpu_usage":95,"status":"critical"}
+{"index":{"_id":"3"}}
+{"hostname":"linux-03","cpu_usage":20,"status":"normal"}
 
 
-def get_last_seq():
-    r = session.post(f"{ES_URL}/{INDEX}/_refresh")
-    if r.status_code == 404:
-        return 0
-    r = session.post(
-        f"{ES_URL}/{INDEX}/_search",
-        json={"size": 0, "aggs": {"max_seq": {"max": {"field": "seq"}}}},
-    )
-    r.raise_for_status()
-    value = r.json()["aggregations"]["max_seq"]["value"]
-    return int(value) if value is not None else 0
 
 
-def main():
-    seq = get_last_seq()
-    print(f"Last seq in index: {seq}. Continuing from {seq + 1}")
-    try:
-        while True:
-            seq += 1
-            doc = {
-                "seq": seq,
-                "name": random.choice(NAMES),
-                "city": random.choice(CITIES),
-                "grade": random.randint(1, 12),
-                "created_at": datetime.now(timezone.utc).isoformat(),
-            }
-            r = session.put(f"{ES_URL}/{INDEX}/_doc/{seq}", json=doc)
-            r.raise_for_status()
-            print(f"Indexed seq={seq}")
-            time.sleep(0.2)
-    except KeyboardInterrupt:
-        print(f"\nStopped. Last indexed seq={seq - 1}")
 
-
-if __name__ == "__main__":
-    import urllib3
-    urllib3.disable_warnings()
-    main()
-
-----------
-
-python3 generator.py
-
-GET school-students/_count
-
-POST school-students/_search
+# create snapshot
+PUT _snapshot/silo-repo/backup-01?wait_for_completion=true
 {
-  "size": 0,
-  "aggs": { "max_seq": { "max": { "field": "seq" } } }
-}
-
-
-# stop python app
-# ctrl + c
-
-
-PUT _snapshot/silo-repo/snap-students-1
-{
-  "indices": "school-students",
+  "indices": "lab-backup-linux",
   "include_global_state": false
 }
 
 
-DELETE school-students
-GET _cat/indices/school-students?v
-
-
-POST _snapshot/silo-repo/snap-students-1/_restore
+# full backup of cluster
+PUT _snapshot/silo-repo/full-backup
 {
-  "indices": "school-students",
+  "include_global_state": true
+}
+
+
+# see the status
+GET _cat/snapshots/silo-repo?v 
+
+# see the detail
+GET _snapshot/silo-repo/full-backup
+
+
+DELETE lab-backup-linux
+
+GET lab-backup-linux/_search
+
+
+
+POST _snapshot/silo-repo/full-backup/_restore?wait_for_completion=true
+{
+  "indices": "lab-backup-linux",
   "include_global_state": false
 }
 
 
-# run the python application again
+```
 
-
-
-# example 2 - create another snapshot
-PUT _snapshot/silo-repo/snap-students-2
+### example 2 - restore with another name
+```sh
+POST lab-backup-linux/_doc/4?refresh=true
 {
-  "indices": "school-students",
-  "include_global_state": false
+  "hostname": "linux-04",
+  "cpu_usage": 45,
+  "status": "normal"
 }
 
 
-# we can resotre with another name
-POST _snapshot/silo-repo/snap-students-2/_restore
+POST _snapshot/silo-repo/full-backup/_restore?wait_for_completion=true
 {
-  "indices": "school-students",
+  "indices": "lab-backup-linux",
   "include_global_state": false,
+  "include_aliases": false,
   "rename_pattern": "(.+)",
   "rename_replacement": "restored-$1"
 }
 
 
 
-###################################### example 2 ###########################################
-# SLM (Snapshot lifecycle management)
-PUT _slm/policy/students-test-policy
-{
-  "schedule": "0 */15 * * * ?",
-  "name": "<students-snap-{now/d}>",
-  "repository": "silo-repo",
-  "config": {
-    "indices": ["school-students"],
-    "include_global_state": false
-  },
-  "retention": {
-    "expire_after": "1d",
-    "min_count": 2,
-    "max_count": 4
-  }
-}
-
-POST _slm/policy/students-test-policy/_execute
-
-POST _slm/_execute_retention
-
-GET _slm/status
-
-
 ```
 
-### ILM and SLM
+
+### example - 3 - restore ilm and index template
 ```sh
 
-PUT _cluster/settings
+PUT _ingest/pipeline/lab-backup-pipeline
 {
-  "transient": {
-    "slm.minimum_interval": "1m"
-  }
+  "processors": [
+    {
+      "set": {
+        "field": "environment",
+        "value": "production"
+      }
+    }
+  ]
 }
-
-PUT _slm/policy/lab-backup-slm
-{
-  "schedule": "0 * * * * ?",
-  "name": "<lab-backup-{now/d}>",
-  "repository": "silo-repo",
-  "config": {
-    "indices": ["lab-backup-logs"],
-    "include_global_state": false
-  },
-  "retention": {
-    "expire_after": "1d",
-    "min_count": 1,
-    "max_count": 100
-  }
-}
-
-
-PUT _ilm/policy/lab-backup-ilm
+PUT _ilm/policy/lab-backup-policy
 {
   "policy": {
     "phases": {
-      "hot": {
-        "actions": {
-          "rollover": {
-            "max_age": "1m"
-          }
-        }
-      },
-      "warm": {
-        "min_age": "2m",
-        "actions": {
-          "migrate": {
-            "enabled": false
-          },
-          "forcemerge": {
-            "max_num_segments": 1
-          }
-        }
-      },
-      "cold": {
-        "min_age": "3m",
-        "actions": {
-          "migrate": {
-            "enabled": false
-          },
-          "set_priority": {
-            "priority": 0
-          }
-        }
-      },
       "delete": {
-        "min_age": "4m",
+        "min_age": "30d",
         "actions": {
-          "wait_for_snapshot": {
-            "policy": "lab-backup-slm"
-          },
           "delete": {}
         }
       }
     }
   }
 }
-
-
-
-PUT _cluster/settings
+PUT _index_template/lab-backup-template
 {
-  "transient": {
-    "slm.minimum_interval": null
+  "index_patterns": ["lab-global-*"],
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0
+    }
   }
 }
+
+
+
+PUT _snapshot/silo-repo/global-backup-01?wait_for_completion=true
+{
+  "include_global_state": true
+}
+
+
+
+DELETE _ingest/pipeline/lab-backup-pipeline
+DELETE _ilm/policy/lab-backup-policy
+DELETE _index_template/lab-backup-template
+
+
+
+POST _snapshot/silo-repo/global-backup-01/_restore?wait_for_completion=true
+{
+  "indices": "-*",
+  "include_global_state": true,
+  "feature_states": ["none"]
+}
+
+```
+
+### example - 4 - Backup & Restore Data Stream
+```sh
+
+PUT _index_template/lab-backup-ds-template
+{
+  "index_patterns": ["lab-backup-logs"],
+  "data_stream": {},
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0
+    }
+  }
+}
+
+
+PUT _data_stream/lab-backup-logs
+
+
+POST lab-backup-logs/_doc?refresh=true
+{
+  "@timestamp": "2026-12-24T10:00:00Z",
+  "hostname": "linux-01",
+  "message": "SSH login successful"
+}
+
+
+POST lab-backup-logs/_rollover
+
+
+POST lab-backup-logs/_doc?refresh=true
+{
+  "@timestamp": "2026-12-24T11:00:00Z",
+  "hostname": "linux-02",
+  "message": "SSH login failed"
+}
+
+
+GET _data_stream/lab-backup-logs
+
+
+PUT _snapshot/silo-repo/ds-backup-01?wait_for_completion=true
+{
+  "indices": "lab-backup-logs",
+  "include_global_state": false
+}
+
+
+DELETE _data_stream/lab-backup-logs
+
+
+POST _snapshot/silo-repo/ds-backup-01/_restore?wait_for_completion=true
+{
+  "indices": "lab-backup-logs",
+  "include_global_state": false
+}
+
+
+GET _data_stream/lab-backup-logs  # you must see two backing index
+
 ```
 
 
+
+### example - 4.1 - SLM(Snapshot Lifecycle Management)
+[cron expresion in elasticsearch](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/api-conventions)
+
+`Linux Cron`
+<Minute> <Hour> <Day> <Month> <Weekday>
+
+
+
+
+
+`Quartz Cron:`
+<seconds> <minutes> <hours> <day_of_month> <month> <day_of_week> [year]
+[simulator](https://www.freeformatter.com/cron-expression-generator-quartz.html)
+
+[simulator](https://crontoolkit.com/)
+
+0 0 2 * * ?      # at 2AM every day
+0 0/3 * * * ?    # Every 3 minutes.
+0 0/15 * * * ?   # 0 0/15 * * * ?
+
+```sh
+
+
+PUT _slm/policy/daily-backup
+{
+  "schedule": "0 0/15 * * * ?",
+  "name": "<daily-backup-{now/d}>",
+  "repository": "silo-repo",
+  "config": {
+    "include_global_state": true
+  },
+  "retention": {
+    "expire_after": "30d",
+    "min_count": 5,
+    "max_count": 10
+  }
+}
+
+POST _slm/policy/daily-backup/_execute
+
+GET _slm/status
+
+
+POST _snapshot/silo-repo/_cleanup
+```
+
+### example - 4.2 - Read-only Repository
+```sh
+
+
+# add below config in  /etc/elasticsearch/elasticsearch.yml in all nodes
+
+vim /etc/elasticsearch/elasticsearch.yml
+--------
+s3.client.default.endpoint: "172.16.30.241:9000"
+s3.client.default.protocol: http
+s3.client.default.path_style_access: true
+--------
+
+systemctl restart elasticsearch.service
+
+
+/usr/share/elasticsearch/bin/elasticsearch-keystore add s3.client.default.access_key
+/usr/share/elasticsearch/bin/elasticsearch-keystore add s3.client.default.secret_key
+/usr/share/elasticsearch/bin/elasticsearch-keystore list
+
+
+# load keystore without restart 
+POST _nodes/reload_secure_settings
+
+
+
+PUT _snapshot/silo-repo
+{
+  "type": "s3",
+  "settings": {
+    "bucket": "elastic-backups",
+    "client": "default",
+    "base_path": "cluster-2",
+    "readonly": true
+  }
+}
+
+
+
+POST _snapshot/silo-repo/full-backup/_restore
+{
+  "indices": "lab-backup-linux",
+  "include_global_state": false
+}
+
+
+```
+
+### example - 4.3 - Disaster Recovery
+```sh
+
+
+
+
+POST _snapshot/silo-repo/full-backup/_restore?wait_for_completion=true
+{
+  "indices": "*",
+  "include_global_state": true
+}
+
+
+```
+
+
+## NFS 
+```sh
+
+
+
+```
 
 
 
@@ -8951,12 +9002,11 @@ curl 127.0.0.1:9105
 # alerting
 
 ## Alerting example - 1 
+![alt text](img/2.png)
+
 ```sh
 
-
 Kibana Alerting + Index Connector + n8n 
-
-![alt text](img/2.png)
 
 # on kibana server create encryption key
 /usr/share/kibana/bin/kibana-encryption-keys generate
@@ -9507,85 +9557,278 @@ stress-ng --cpu 0 --cpu-load 95 --timeout 7m
 
 ```
 
-# send you data or log into elasticsearch directly using python
+
+
+# Clustering
+## add node to cluster
+![img](img/3.png)
+### node 1 - 30.240
 ```sh
-vim app.py
+setenforce 0
+
+vim /etc/elasticsearch/elasticsearch.yml
 -----
+# comment below line
+# discovery.type: single-node
 
-import requests
-import random
-import time
-import urllib3
-from datetime import datetime, timezone
+cluster.name: my-elastic-cluster
 
-# Disable SSL warnings (Self-Signed)
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-
-ELASTIC_URL = "https://192.168.1.100:9200"
-USERNAME = "elastic"
-PASSWORD = "YourPassword"
-
-INDEX_NAME = "linux-login-logs"
-
-users = ["admin", "root", "iman", "test", "developer"]
-
-servers = [
-    "linux-web-01",
-    "linux-db-01",
-    "linux-app-01"
-]
-
-ips = [
-    "192.168.1.10",
-    "192.168.1.20",
-    "10.10.10.15",
-    "172.16.1.50"
-]
-
-while True:
-
-    log = {
-        "@timestamp": datetime.now(timezone.utc).isoformat(),
-        "username": random.choice(users),
-        "source_ip": random.choice(ips),
-        "server": random.choice(servers),
-        "event_type": "user_login",
-        "status": random.choice(["success", "success", "failed"])
-    }
-
-    try:
-        response = requests.post(
-            f"{ELASTIC_URL}/{INDEX_NAME}/_doc",
-            json=log,
-            auth=(USERNAME, PASSWORD),
-            verify=False,
-            timeout=10
-        )
-
-        response.raise_for_status()
-
-        print("Sent successfully:", log)
-
-    except requests.exceptions.RequestException as e:
-        print("Elasticsearch Error:", e)
-
-    time.sleep(3)
+# add below line
+transport.host: 172.16.30.240
+discovery.seed_hosts: ["172.16.30.240:9300", "172.16.30.242:9300", "172.16.30.243:9300"]
 
 -----
 
+sudo chown root:elasticsearch /etc/elasticsearch/service_tokens
+sudo chmod 640 /etc/elasticsearch/service_tokens
+sudo systemctl restart elasticsearch
 
-# see 10 last docs
-GET linux-login-logs/_search
-{
-  "size": 10,
-  "sort": [
-    {
-      "@timestamp": "desc"
-    }
-  ]
-}
+curl --cacert /etc/elasticsearch/certs/http_ca.crt -u elastic https://172.16.30.240:9200/_cat/nodes?v
+# you have to see only one node
+
+# generate enrollment token 
+sudo /usr/share/elasticsearch/bin/elasticsearch-create-enrollment-token -s node
+
+# this is the outpub
+eyJ2ZXIiOiI4LjE0LjAiLCJhZHIiOlsiMTcyLjE2LjMwLjI0MDo5MjAwIl0sImZnciI6IjZiOTc1ZTMyMjg0NWYzNzFhZmE0Zjk5ZWQ3ZDBjNTFhYjIxMGUzNmY0ZjE1YjIyMWMyYmE2NDk1ZGE5NjQ0M2EiLCJrZXkiOiJfYVlMaWFFQjZrd01zMjVheUNpZzo0NnpWQzlMX0IxLUY1bHcwUzhEa193In0=
+
 
 ```
+
+### node 2 - 30.242
+
+```sh
+
+setenforce 0
+# disable or config firewalld
+
+sudo /usr/share/elasticsearch/bin/elasticsearch-reconfigure-node --enrollment-token "eyJ2ZXIiOiI4LjE0LjAiLCJhZHIiOlsiMTcyLjE2LjMwLjI0MDo5MjAwIl0sImZnciI6IjZiOTc1ZTMyMjg0NWYzNzFhZmE0Zjk5ZWQ3ZDBjNTFhYjIxMGUzNmY0ZjE1YjIyMWMyYmE2NDk1ZGE5NjQ0M2EiLCJrZXkiOiJfYVlMaWFFQjZrd01zMjVheUNpZzo0NnpWQzlMX0IxLUY1bHcwUzhEa193In0"
+
+vim /etc/elasticsearch/elasticsearch.yml
+----
+
+cluster.name: my-elastic-cluster
+node.name: el-30.242
+network.host: 172.16.30.242
+discovery.seed_hosts: ["172.16.30.240:9300", "172.16.30.242:9300", "172.16.30.243:9300"]
+---
+
+systemctl enable --now elasticsearch.service
+
+
+
+# on node one run call below api to see how many node you have in your cluster
+curl --cacert /etc/elasticsearch/certs/http_ca.crt -u elastic https://172.16.30.240:9200/_cat/nodes?v
+
+
+
+```
+### node 3 - 30.243
+
+```sh
+
+setenforce 0
+# disable or config firewalld
+
+
+sudo /usr/share/elasticsearch/bin/elasticsearch-reconfigure-node --enrollment-token "eyJ2ZXIiOiI4LjE0LjAiLCJhZHIiOlsiMTcyLjE2LjMwLjI0MDo5MjAwIl0sImZnciI6IjZiOTc1ZTMyMjg0NWYzNzFhZmE0Zjk5ZWQ3ZDBjNTFhYjIxMGUzNmY0ZjE1YjIyMWMyYmE2NDk1ZGE5NjQ0M2EiLCJrZXkiOiI5R2d1aWFFQmNUa1FkY0dFX2Y1Zjpwd01vZnZzVDI4UnM1OEZiSkM0Qll3In0="
+
+vim /etc/elasticsearch/elasticsearch.yml
+----
+
+cluster.name: my-elastic-cluster
+node.name: el-30.243
+network.host: 172.16.30.243
+discovery.seed_hosts: ["172.16.30.240:9300", "172.16.30.242:9300", "172.16.30.243:9300"]
+---
+
+systemctl enable --now elasticsearch.service
+
+
+
+# on node one run call below api to see how many node you have in your cluster
+curl --cacert /etc/elasticsearch/certs/http_ca.crt -u elastic https://172.16.30.240:9200/_cat/nodes?v
+
+```
+
+
+
+
+
+## Node Roles
+```sh
+vim /etc/elasticsearch/elasticsearch.yml
+----
+node.roles: [master]
+node.roles: [data]
+node.roles: [master, data, data_hot, data_warm]
+
+----
+
+```
+
+
+## monitor nodes
+#### node1
+```sh
+
+curl --cacert /etc/elasticsearch/certs/http_ca.crt -u elastic 'https://172.16.30.240:9200/_cluster/health?pretty'
+
+# see master node
+curl --cacert /etc/elasticsearch/certs/http_ca.crt -u elastic 'https://172.16.30.240:9200/_cat/master?v'
+
+
+# see data nodes
+curl --cacert /etc/elasticsearch/certs/http_ca.crt -u elastic 'https://172.16.30.240:9200/_cat/nodes?v&h=ip,name,node.role,master&s=name'
+
+
+# only data nodes
+curl --cacert /etc/elasticsearch/certs/http_ca.crt -u elastic 'https://172.16.30.240:9200/_nodes/data:true?filter_path=nodes.*.name,nodes.*.roles&pretty'
+
+# only master eligibles
+curl --cacert /etc/elasticsearch/certs/http_ca.crt -u elastic 'https://172.16.30.240:9200/_nodes/master:true?filter_path=nodes.*.name,nodes.*.roles&pretty'
+
+
+sudo metricbeat modules list
+metricbeat modules enable elasticsearch
+
+
+
+## monitor elastic node with metricbeat using elastic module
+vim /etc/metricbeat/modules.d/elasticsearch.yml
+------
+- module: elasticsearch
+  xpack.enabled: true
+  period: 10s
+  scope: node
+  hosts: ["https://172.16.30.240:9200"]
+  username: "elastic"
+  password: "EMurj3nG10PFwXOjDYD_"
+  ssl.certificate_authorities:
+    - "/etc/elasticsearch/certs/http_ca.crt"
+  ssl.verification_mode: certificate
+
+------
+
+metricbeat test modules elasticsearch
+systemctl restart metricbeat
+
+```
+#### node2
+
+```sh
+rpm -i metricbeat-9.5.5-x86_64.rpm
+metricbeat modules enable elasticsearch
+
+vim /etc/metricbeat/metricbeat.yml
+------
+setup.kibana:
+  host: "http://172.16.30.241:5601"
+  username: "elastic"
+  password: "EMurj3nG10PFwXOjDYD_"
+
+
+output.elasticsearch:
+
+  hosts: ["172.16.30.240:9200","172.16.30.242:9200", "172.16.30.243:9200"]
+
+  preset: balanced
+
+  protocol: "https"
+
+  username: "elastic"
+  password: "EMurj3nG10PFwXOjDYD_"
+  ssl.verification_mode: none
+--------
+
+
+## monitor elastic node with metricbeat using elastic module
+vim /etc/metricbeat/modules.d/elasticsearch.yml
+------
+- module: elasticsearch
+  xpack.enabled: true
+  period: 10s
+  scope: node
+  hosts: ["https://172.16.30.242:9200"] # specify metric collect from which node
+  username: "elastic"
+  password: "EMurj3nG10PFwXOjDYD_"
+  ssl.certificate_authorities:
+    - "/etc/elasticsearch/certs/http_ca.crt"
+  ssl.verification_mode: certificate
+------
+metricbeat test modules elasticsearch
+systemctl restart metricbeat
+
+
+```
+
+#### node3
+
+```sh
+rpm -i metricbeat-9.5.5-x86_64.rpm
+metricbeat modules enable elasticsearch
+
+
+
+vim /etc/metricbeat/metricbeat.yml
+------
+setup.kibana:
+  host: "http://172.16.30.241:5601"
+  username: "elastic"
+  password: "EMurj3nG10PFwXOjDYD_"
+
+
+output.elasticsearch:
+
+  hosts: ["172.16.30.240:9200","172.16.30.242:9200", "172.16.30.243:9200"]
+
+  preset: balanced
+
+  protocol: "https"
+
+  username: "elastic"
+  password: "EMurj3nG10PFwXOjDYD_"
+  ssl.verification_mode: none
+--------
+
+
+## monitor elastic node with metricbeat using elastic module
+vim /etc/metricbeat/modules.d/elasticsearch.yml
+------
+- module: elasticsearch
+  xpack.enabled: true
+  period: 10s
+  scope: node
+  hosts: ["https://172.16.30.243:9200"] # specify metric collect from which node
+  username: "elastic"
+  password: "EMurj3nG10PFwXOjDYD_"
+  ssl.certificate_authorities:
+    - "/etc/elasticsearch/certs/http_ca.crt"
+  ssl.verification_mode: certificate
+
+------
+metricbeat test modules elasticsearch
+systemctl restart metricbeat
+
+```
+
+## reconfigure kibana
+```sh
+
+vim /etc/kibana/kibana.yml
+------
+elasticsearch.hosts: ["https://172.16.30.240:9200", "https://172.16.30.242:9200", "https://172.16.30.243:9200"]
+------
+
+
+```
+
+
+
+
+
+
+
 
 
 # Query DSL, KQL,  ES|QL
@@ -10200,6 +10443,106 @@ ls -la /tmp
 
 
 
+
+# n8n integration
+
+```sh
+docker volume create n8n_data
+docker pull  hub.hamdocker.ir/n8nio/n8n:2.32.5
+docker run -d \
+ --name n8n \
+ -p 5678:5678 \
+ -e GENERIC_TIMEZONE="Asia/Tehran" \
+ -e TZ="Asia/Tehran" \
+ -e N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS=true \
+ -e N8N_SECURE_COOKIE=false \
+ -v n8n_data:/home/node/.n8n \
+ hub.hamdocker.ir/n8nio/n8n:2.32.5
+
+```
+
+
+# send you data or log into elasticsearch directly using python
+```sh
+vim app.py
+-----
+
+import requests
+import random
+import time
+import urllib3
+from datetime import datetime, timezone
+
+# Disable SSL warnings (Self-Signed)
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
+ELASTIC_URL = "https://192.168.1.100:9200"
+USERNAME = "elastic"
+PASSWORD = "YourPassword"
+
+INDEX_NAME = "linux-login-logs"
+
+users = ["admin", "root", "iman", "test", "developer"]
+
+servers = [
+    "linux-web-01",
+    "linux-db-01",
+    "linux-app-01"
+]
+
+ips = [
+    "192.168.1.10",
+    "192.168.1.20",
+    "10.10.10.15",
+    "172.16.1.50"
+]
+
+while True:
+
+    log = {
+        "@timestamp": datetime.now(timezone.utc).isoformat(),
+        "username": random.choice(users),
+        "source_ip": random.choice(ips),
+        "server": random.choice(servers),
+        "event_type": "user_login",
+        "status": random.choice(["success", "success", "failed"])
+    }
+
+    try:
+        response = requests.post(
+            f"{ELASTIC_URL}/{INDEX_NAME}/_doc",
+            json=log,
+            auth=(USERNAME, PASSWORD),
+            verify=False,
+            timeout=10
+        )
+
+        response.raise_for_status()
+
+        print("Sent successfully:", log)
+
+    except requests.exceptions.RequestException as e:
+        print("Elasticsearch Error:", e)
+
+    time.sleep(3)
+
+-----
+
+
+# see 10 last docs
+GET linux-login-logs/_search
+{
+  "size": 10,
+  "sort": [
+    {
+      "@timestamp": "desc"
+    }
+  ]
+}
+
+```
+
+
 # kibana spaces
 
 ![alt text](img/34.png)
@@ -10390,19 +10733,5 @@ openssl s_client -connect 172.16.30.240:9200 -servername localhost </dev/null 2>
 
 
 
-# n8n integration
 
-```sh
-docker volume create n8n_data
-docker pull  hub.hamdocker.ir/n8nio/n8n:2.32.5
-docker run -d \
- --name n8n \
- -p 5678:5678 \
- -e GENERIC_TIMEZONE="Asia/Tehran" \
- -e TZ="Asia/Tehran" \
- -e N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS=true \
- -e N8N_SECURE_COOKIE=false \
- -v n8n_data:/home/node/.n8n \
- hub.hamdocker.ir/n8nio/n8n:2.32.5
 
-```
