@@ -6160,6 +6160,8 @@ POST logs-cisco_test-default/_rollover
 POST logs-fortigate_test-default/_rollover
 
 
+GET logs-cisco_test-default/_ilm/explain
+GET logs-fortigate_test-default/_ilm/explain
 
 PUT _cluster/settings
 {
