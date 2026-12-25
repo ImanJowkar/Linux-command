@@ -7347,6 +7347,18 @@ GET _slm/status
 
 
 POST _snapshot/silo-repo/_cleanup
+
+----------------
+# slm retention
+POST _slm/_execute_retention
+
+# execute slm retention every 5 minutes
+PUT _cluster/settings
+{
+  "persistent": {
+    "slm.retention_schedule": "0 */5 * * * ?"
+  }
+}
 ```
 
 ### example - 4.2 - Read-only Repository
