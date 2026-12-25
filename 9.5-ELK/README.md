@@ -7308,17 +7308,17 @@ GET _data_stream/lab-backup-logs  # you must see two backing index
 [cron expresion in elasticsearch](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/api-conventions)
 
 `Linux Cron`
-
+```sh
 <Minute> <Hour> <Day> <Month> <Weekday>
 
-
-
-
+```
 
 `Quartz Cron:`
 
+```sh
 <seconds> <minutes> <hours> <day_of_month> <month> <day_of_week> [year]
 
+```
 [simulator](https://www.freeformatter.com/cron-expression-generator-quartz.html)
 
 [simulator](https://crontoolkit.com/)
