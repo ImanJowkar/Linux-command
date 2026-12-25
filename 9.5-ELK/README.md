@@ -7324,7 +7324,9 @@ GET _data_stream/lab-backup-logs  # you must see two backing index
 [simulator](https://crontoolkit.com/)
 
 0 0 2 * * ?      # at 2AM every day
+
 0 0/3 * * * ?    # Every 3 minutes.
+
 0 0/15 * * * ?   # 0 0/15 * * * ?
 
 ```sh
