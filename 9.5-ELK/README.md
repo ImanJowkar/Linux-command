@@ -6272,7 +6272,6 @@ PUT _ilm/policy/application-policy
 
 ```sh
 
-
 {
   "index.lifecycle.name": "network-policy"
 }
@@ -7309,6 +7308,7 @@ GET _data_stream/lab-backup-logs  # you must see two backing index
 [cron expresion in elasticsearch](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/api-conventions)
 
 `Linux Cron`
+
 <Minute> <Hour> <Day> <Month> <Weekday>
 
 
@@ -7316,7 +7316,9 @@ GET _data_stream/lab-backup-logs  # you must see two backing index
 
 
 `Quartz Cron:`
+
 <seconds> <minutes> <hours> <day_of_month> <month> <day_of_week> [year]
+
 [simulator](https://www.freeformatter.com/cron-expression-generator-quartz.html)
 
 [simulator](https://crontoolkit.com/)
