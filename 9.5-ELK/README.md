@@ -8056,9 +8056,6 @@ elastic-agent enroll \
 
 
 
-
-
-
 # fleet server api status
 curl -k https://localhost:8220/api/status | jq
 
