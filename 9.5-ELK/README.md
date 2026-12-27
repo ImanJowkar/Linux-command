@@ -376,6 +376,11 @@ Generate an enrollment token for Kibana instances with
 Generate an enrollment token for Elasticsearch nodes with
 '/usr/share/elasticsearch/bin/elasticsearch-create-enrollment-token -s node'.
 
+# change password intractively
+/usr/share/elasticsearch/bin/elasticsearch-reset-password -u elastic -i
+
+
+
 -------------------------------------------------------------------------------------------------
 ### NOT starting on installation, please execute the following statements to configure elasticsearch service to start automatically using systemd
  sudo systemctl daemon-reload
@@ -7327,7 +7332,7 @@ GET _data_stream/lab-backup-logs  # you must see two backing index
 
 0 0/3 * * * ?    # Every 3 minutes.
 
-0 0/15 * * * ?   # 0 0/15 * * * ?
+0 0/15 * * * ?   # Every 15 minutes.
 
 ```sh
 
@@ -7418,15 +7423,100 @@ POST _snapshot/silo-repo/full-backup/_restore
 ### example - 4.3 - Disaster Recovery
 ```sh
 
+# create new elasticsearch node
+
+# Restore in new elasticsearch
+chmod g+w /etc/elasticsearch
+sudo -u elasticsearch /usr/share/elasticsearch/bin/elasticsearch-users useradd iman -r superuser
+chmod g-w /etc/elasticsearch
+
+curl -k -u iman https://localhost:9200/
 
 
 
-POST _snapshot/silo-repo/full-backup/_restore?wait_for_completion=true
+POST _ilm/stop
+
+POST _slm/stop
+
+POST _watcher/_stop
+
+POST _ml/set_upgrade_mode?enabled=true
+
+
+PUT _cluster/settings
 {
-  "indices": "*",
-  "include_global_state": true
+  "persistent": {
+    "ingest.geoip.downloader.enabled": false,
+    "indices.lifecycle.history_index_enabled": false,
+    "xpack.monitoring.collection.enabled": false,
+    "action.destructive_requires_name": false
+  }
 }
 
+
+PUT _cluster/settings
+{
+  "persistent": {
+    "xpack.profiling.templates.enabled": false
+  }
+}
+
+
+# check ilm stoped
+GET _ilm/status
+# check slm stoped
+GET _slm/status
+
+
+# stop kibana
+systemctl stop kibana
+
+
+# delete all datastream in new node
+curl -k -u iman -X DELETE "https://localhost:9200/_data_stream/*?expand_wildcards=all"
+
+
+# delete all index in new node
+curl -k -u iman -X DELETE "https://localhost:9200/*?expand_wildcards=all"
+
+# check 
+curl -k -u iman "https://localhost:9200/_cat/indices?v&expand_wildcards=all"
+
+
+curl -k -u iman -X POST \
+"https://localhost:9200/_snapshot/silo-repo/full-backup/_restore?wait_for_completion=true" \
+-H "Content-Type: application/json" \
+-d '{
+  "indices": "*",
+  "include_global_state": true
+}'
+
+
+curl -k -u iman "https://localhost:9200/_cat/recovery?v"
+
+
+curl -k -u iman -X PUT \
+"https://localhost:9200/_cluster/settings" \
+-H "Content-Type: application/json" \
+-d '{
+  "persistent": {
+    "ingest.geoip.downloader.enabled": true,
+    "indices.lifecycle.history_index_enabled": true,
+    "action.destructive_requires_name": true
+  }
+}'
+
+
+
+curl -k -u iman -X POST "https://localhost:9200/_ilm/start"
+
+curl -k -u iman -X POST "https://localhost:9200/_slm/start"
+
+curl -k -u iman -X POST "https://localhost:9200/_watcher/_start"
+
+curl -k -u iman -X POST "https://localhost:9200/_ml/set_upgrade_mode?enabled=false"
+
+systemctl start kibana
 
 ```
 
@@ -9577,31 +9667,184 @@ stress-ng --cpu 0 --cpu-load 95 --timeout 7m
 
 
 
-# Clustering
+## ElasticAlert
+
+### Setup Elasticalert
+```sh
+podman pull hub.hamdocker.ir/jertel/elastalert2:2
+
+mkdir elasticalerts
+cd elasticalerts
+vim docker-compose.yaml
+---------
+services:
+  elastalert:
+    image: hub.hamdocker.ir/jertel/elastalert2:2
+    container_name: elastalert
+    restart: unless-stopped
+    volumes:
+      - ./config.yaml:/opt/elastalert/config.yaml:ro,Z
+      - ./rules:/opt/elastalert/rules:ro,Z
+    command: ["--verbose"]
+---------
+
+
+vim config.yaml
+------------
+rules_folder: /opt/elastalert/rules
+
+run_every:
+  seconds: 10
+
+buffer_time:
+  minutes: 15
+
+es_host: 192.168.132.213
+es_port: 9200
+
+es_hosts:
+  - "192.168.132.213:9200"
+  - "192.168.132.214:9200"
+
+use_ssl: true
+verify_certs: false
+
+es_username: elastic
+es_password: "YOUR_PASSWORD"
+
+writeback_index: elastalert_status
+
+alert_time_limit:
+  days: 2
+--------------
+
+mkdir rules
+
+tree .
+.
+├── config.yaml
+├── docker-compose.yaml
+└── rules
+
+
+podman compose up -d
+podman logs -f elastalert
+
+GET _cat/indices/elastalert*?v
+
+```
+### Example 1 - 
+Whenever a log with the `ERROR` level is ingested into Elasticsearch, ElastAlert should detect it and display an alert in the container logs.
+```sh
+
+PUT lab-alerts
+{
+  "mappings": {
+    "properties": {
+      "@timestamp": {
+        "type": "date"
+      },
+      "log.level": {
+        "type": "keyword"
+      },
+      "message": {
+        "type": "text"
+      },
+      "host.name": {
+        "type": "keyword"
+      }
+    }
+  }
+}
+
+
+vim rules/error-log.yaml
+--------
+name: Error Log Detection
+type: any
+index: lab-alerts
+timestamp_field: "@timestamp"
+filter:
+  - term:
+      log.level: "ERROR"
+realert:
+  minutes: 0
+alert:
+  - debug
+--------
+podman compose restart
+
+
+PUT _ingest/pipeline/lab-alert-pipeline
+{
+  "processors": [
+    {
+      "set": {
+        "field": "@timestamp",
+        "value": "{{{_ingest.timestamp}}}"
+      }
+    }
+  ]
+}
+
+
+
+POST lab-alerts/_doc?pipeline=lab-alert-pipeline
+{
+  "log.level": "INFO",
+  "host.name": "linux-server01",
+  "message": "SSH service started"
+}
+
+```
+
+
+
+
+
+
+
+# Clustering - 1
 ## add node to cluster
 ![img](img/3.png)
-### node 1 - 30.240
+### node 1 - 132.210
 ```sh
 setenforce 0
+
+
+GET /
+
+GET _cat/nodes?v
+
+GET _cluster/health?pretty
+
+cat /etc/elasticsearch/elasticsearch.yml | egrep -v "^#"
+
 
 vim /etc/elasticsearch/elasticsearch.yml
 -----
 # comment below line
 # discovery.type: single-node
+# cluster.initial_master_nodes: ["node1"]
 
 cluster.name: my-elastic-cluster
+node.name: node1
 
 # add below line
-transport.host: 172.16.30.240
-discovery.seed_hosts: ["172.16.30.240:9300", "172.16.30.242:9300", "172.16.30.243:9300"]
+discovery.seed_hosts:
+  - "192.168.132.210:9300"
+  - "192.168.132.211:9300"
+  - "192.168.132.212:9300"
 
+http.host: 0.0.0.0
+transport.host: 192.168.132.210
 -----
 
 sudo chown root:elasticsearch /etc/elasticsearch/service_tokens
 sudo chmod 640 /etc/elasticsearch/service_tokens
 sudo systemctl restart elasticsearch
 
-curl --cacert /etc/elasticsearch/certs/http_ca.crt -u elastic https://172.16.30.240:9200/_cat/nodes?v
+curl --cacert /etc/elasticsearch/certs/http_ca.crt -u elastic https://192.168.132.210:9200/_cat/nodes?v
 # you have to see only one node
 
 # generate enrollment token 
@@ -9613,35 +9856,49 @@ eyJ2ZXIiOiI4LjE0LjAiLCJhZHIiOlsiMTcyLjE2LjMwLjI0MDo5MjAwIl0sImZnciI6IjZiOTc1ZTMy
 
 ```
 
-### node 2 - 30.242
+### node 2 - 132.211
 
 ```sh
 
 setenforce 0
 # disable or config firewalld
 
-sudo /usr/share/elasticsearch/bin/elasticsearch-reconfigure-node --enrollment-token "eyJ2ZXIiOiI4LjE0LjAiLCJhZHIiOlsiMTcyLjE2LjMwLjI0MDo5MjAwIl0sImZnciI6IjZiOTc1ZTMyMjg0NWYzNzFhZmE0Zjk5ZWQ3ZDBjNTFhYjIxMGUzNmY0ZjE1YjIyMWMyYmE2NDk1ZGE5NjQ0M2EiLCJrZXkiOiJfYVlMaWFFQjZrd01zMjVheUNpZzo0NnpWQzlMX0IxLUY1bHcwUzhEa193In0"
+rpm -i elasticsearch-9.5.5-x86_64.rpm
+
+sudo /usr/share/elasticsearch/bin/elasticsearch-reconfigure-node --enrollment-token "eyJ2ZXIiOiI4LjE0LjAiLCJhZHIiOlsiMTkyLjE2OC4xMzIuMjEwOjkyMDAiXSwiZmdyIjoiNDhkOGQzZDAzZmFjN2UyMjNkY2FlMGMwOWVjZmQ0MjNiNjg1ZWI4YTRkYTc5Yjc2Zjg3ZTVmMmMyYThmMmQzMSIsImtleSI6IkpFdUFzYUlCdTVGRDB1R3A0MlZzOldONGx3TDQ0c2pxSVBSUVRERVN0OUEifQ=="
+
+
 
 vim /etc/elasticsearch/elasticsearch.yml
 ----
-
 cluster.name: my-elastic-cluster
-node.name: el-30.242
-network.host: 172.16.30.242
-discovery.seed_hosts: ["172.16.30.240:9300", "172.16.30.242:9300", "172.16.30.243:9300"]
+node.name: node2
+network.host: 192.168.132.211
+http.host: 0.0.0.0
+
+discovery.seed_hosts:
+  - "192.168.132.210:9300"
+  - "192.168.132.211:9300"
+  - "192.168.132.212:9300"
+
+# comment below line
+#discovery.seed_hosts: ["127.0.0.1:9300"]
+# cluster.initial_master_nodes: ["node1"]
+
 ---
 
 systemctl enable --now elasticsearch.service
+systemctl restart elasticsearch.service
 
 
 
 # on node one run call below api to see how many node you have in your cluster
-curl --cacert /etc/elasticsearch/certs/http_ca.crt -u elastic https://172.16.30.240:9200/_cat/nodes?v
+curl --cacert /etc/elasticsearch/certs/http_ca.crt -u elastic https://192.168.132.210:9200/_cat/nodes?v
 
 
 
 ```
-### node 3 - 30.243
+### node 3 - 132.212
 
 ```sh
 
@@ -9649,15 +9906,30 @@ setenforce 0
 # disable or config firewalld
 
 
-sudo /usr/share/elasticsearch/bin/elasticsearch-reconfigure-node --enrollment-token "eyJ2ZXIiOiI4LjE0LjAiLCJhZHIiOlsiMTcyLjE2LjMwLjI0MDo5MjAwIl0sImZnciI6IjZiOTc1ZTMyMjg0NWYzNzFhZmE0Zjk5ZWQ3ZDBjNTFhYjIxMGUzNmY0ZjE1YjIyMWMyYmE2NDk1ZGE5NjQ0M2EiLCJrZXkiOiI5R2d1aWFFQmNUa1FkY0dFX2Y1Zjpwd01vZnZzVDI4UnM1OEZiSkM0Qll3In0="
+rpm -i elasticsearch-9.5.5-x86_64.rpm
+
+sudo /usr/share/elasticsearch/bin/elasticsearch-reconfigure-node --enrollment-token "eyJ2ZXIiOiI4LjE0LjAiLCJhZHIiOlsiMTkyLjE2OC4xMzIuMjEwOjkyMDAiXSwiZmdyIjoiNDhkOGQzZDAzZmFjN2UyMjNkY2FlMGMwOWVjZmQ0MjNiNjg1ZWI4YTRkYTc5Yjc2Zjg3ZTVmMmMyYThmMmQzMSIsImtleSI6IktvR3ZzYUlCYm9mT1ItMkc5T2Z0Ok1wRFhwZkhSSnpXWnhzUEhiTlVoMVEifQ==" --verbose
+
+
 
 vim /etc/elasticsearch/elasticsearch.yml
 ----
 
 cluster.name: my-elastic-cluster
-node.name: el-30.243
-network.host: 172.16.30.243
-discovery.seed_hosts: ["172.16.30.240:9300", "172.16.30.242:9300", "172.16.30.243:9300"]
+node.name: node3
+
+network.host: 192.168.132.212
+http.host: 0.0.0.0
+
+discovery.seed_hosts:
+  - "192.168.132.210:9300"
+  - "192.168.132.211:9300"
+  - "192.168.132.212:9300"
+
+# comment below line
+# discovery.seed_hosts: ["127.0.0.1:9300"]
+# cluster.initial_master_nodes: ["node1"]
+
 ---
 
 systemctl enable --now elasticsearch.service
@@ -9685,161 +9957,220 @@ node.roles: [master, data, data_hot, data_warm]
 
 ```
 
-
-## monitor nodes
-#### node1
-```sh
-
-curl --cacert /etc/elasticsearch/certs/http_ca.crt -u elastic 'https://172.16.30.240:9200/_cluster/health?pretty'
-
-# see master node
-curl --cacert /etc/elasticsearch/certs/http_ca.crt -u elastic 'https://172.16.30.240:9200/_cat/master?v'
-
-
-# see data nodes
-curl --cacert /etc/elasticsearch/certs/http_ca.crt -u elastic 'https://172.16.30.240:9200/_cat/nodes?v&h=ip,name,node.role,master&s=name'
-
-
-# only data nodes
-curl --cacert /etc/elasticsearch/certs/http_ca.crt -u elastic 'https://172.16.30.240:9200/_nodes/data:true?filter_path=nodes.*.name,nodes.*.roles&pretty'
-
-# only master eligibles
-curl --cacert /etc/elasticsearch/certs/http_ca.crt -u elastic 'https://172.16.30.240:9200/_nodes/master:true?filter_path=nodes.*.name,nodes.*.roles&pretty'
-
-
-sudo metricbeat modules list
-metricbeat modules enable elasticsearch
-
-
-
-## monitor elastic node with metricbeat using elastic module
-vim /etc/metricbeat/modules.d/elasticsearch.yml
-------
-- module: elasticsearch
-  xpack.enabled: true
-  period: 10s
-  scope: node
-  hosts: ["https://172.16.30.240:9200"]
-  username: "elastic"
-  password: "EMurj3nG10PFwXOjDYD_"
-  ssl.certificate_authorities:
-    - "/etc/elasticsearch/certs/http_ca.crt"
-  ssl.verification_mode: certificate
-
-------
-
-metricbeat test modules elasticsearch
-systemctl restart metricbeat
-
-```
-#### node2
-
-```sh
-rpm -i metricbeat-9.5.5-x86_64.rpm
-metricbeat modules enable elasticsearch
-
-vim /etc/metricbeat/metricbeat.yml
-------
-setup.kibana:
-  host: "http://172.16.30.241:5601"
-  username: "elastic"
-  password: "EMurj3nG10PFwXOjDYD_"
-
-
-output.elasticsearch:
-
-  hosts: ["172.16.30.240:9200","172.16.30.242:9200", "172.16.30.243:9200"]
-
-  preset: balanced
-
-  protocol: "https"
-
-  username: "elastic"
-  password: "EMurj3nG10PFwXOjDYD_"
-  ssl.verification_mode: none
---------
-
-
-## monitor elastic node with metricbeat using elastic module
-vim /etc/metricbeat/modules.d/elasticsearch.yml
-------
-- module: elasticsearch
-  xpack.enabled: true
-  period: 10s
-  scope: node
-  hosts: ["https://172.16.30.242:9200"] # specify metric collect from which node
-  username: "elastic"
-  password: "EMurj3nG10PFwXOjDYD_"
-  ssl.certificate_authorities:
-    - "/etc/elasticsearch/certs/http_ca.crt"
-  ssl.verification_mode: certificate
-------
-metricbeat test modules elasticsearch
-systemctl restart metricbeat
-
-
-```
-
-#### node3
-
-```sh
-rpm -i metricbeat-9.5.5-x86_64.rpm
-metricbeat modules enable elasticsearch
-
-
-
-vim /etc/metricbeat/metricbeat.yml
-------
-setup.kibana:
-  host: "http://172.16.30.241:5601"
-  username: "elastic"
-  password: "EMurj3nG10PFwXOjDYD_"
-
-
-output.elasticsearch:
-
-  hosts: ["172.16.30.240:9200","172.16.30.242:9200", "172.16.30.243:9200"]
-
-  preset: balanced
-
-  protocol: "https"
-
-  username: "elastic"
-  password: "EMurj3nG10PFwXOjDYD_"
-  ssl.verification_mode: none
---------
-
-
-## monitor elastic node with metricbeat using elastic module
-vim /etc/metricbeat/modules.d/elasticsearch.yml
-------
-- module: elasticsearch
-  xpack.enabled: true
-  period: 10s
-  scope: node
-  hosts: ["https://172.16.30.243:9200"] # specify metric collect from which node
-  username: "elastic"
-  password: "EMurj3nG10PFwXOjDYD_"
-  ssl.certificate_authorities:
-    - "/etc/elasticsearch/certs/http_ca.crt"
-  ssl.verification_mode: certificate
-
-------
-metricbeat test modules elasticsearch
-systemctl restart metricbeat
-
-```
-
 ## reconfigure kibana
 ```sh
 
 vim /etc/kibana/kibana.yml
 ------
-elasticsearch.hosts: ["https://172.16.30.240:9200", "https://172.16.30.242:9200", "https://172.16.30.243:9200"]
+elasticsearch.hosts: ["https://192.168.132.210:9200", "https://192.168.132.211:9200", "https://192.168.132.212:9200"]
 ------
 
 
+
+# add monitoring for cluster
+GET _cat/nodes?v
+GET _cluster/health
+
+# on all server
+metricbeat modules disable elasticsearch
+metricbeat modules enable elasticsearch-xpack
+
+
+# /usr/share/elasticsearch/bin/elasticsearch-reset-password -u remote_monitoring_user -i
+
+vim /etc/metricbeat/metricbeat.yml
+--------
+setup.kibana:
+
+  # Kibana Host
+  # Scheme and port can be left out and will be set to the default (http and 5601)
+  # In case you specify and additional path, the scheme is required: http://localhost:5601/path
+  # IPv6 addresses should always be defined as: https://[2001:db8::1]:5601
+  # host: "localhost:5601"
+  host: "https://192.168.132.210:5601"
+  username: "elastic"
+  password: "elastic"
+  ssl.verification_mode: none
+
+
+output.elasticsearch:
+  hosts:
+    - "192.168.132.210:9200"
+    - "192.168.132.211:9200"
+    - "192.168.132.212:9200"
+  protocol: "https"
+  loadbalance: true
+  username: "elastic"
+  password: "elastic"
+  ssl.verification_mode: none
+-----------
+
+vim /etc/metricbeat/modules.d/elasticsearch-xpack.yml
+-------
+- module: elasticsearch
+  #metricsets:
+  #  - ccr
+  #  - cluster_stats
+  #  - enrich
+  #  - index
+  #  - index_recovery
+  #  - index_summary
+  #  - ingest_pipeline
+  #  - ml_job
+  #  - node
+  #  - node_stats
+  #  - pending_tasks
+  #  - security_stats
+  #  - shard
+  xpack.enabled: true
+  period: 10s
+  hosts: ["https://localhost:9200"]
+  ssl.verification_mode: none
+  username: "elastic"
+  password: "elastic"
+  #api_key: "foo:bar"
+  #scope: node
+-------
+
+systemctl restart metricbeat.service
+
+
 ```
+### add data nodes
+##### add data01 - 132.213
+```sh
+
+rpm -i elasticsearch-9.5.5-x86_64.rpm
+
+sudo /usr/share/elasticsearch/bin/elasticsearch-reconfigure-node --enrollment-token "eyJ2ZXIiOiI4LjE0LjAiLCJhZHIiOlsiMTkyLjE2OC4xMzIuMjEwOjkyMDAiXSwiZmdyIjoiNDhkOGQzZDAzZmFjN2UyMjNkY2FlMGMwOWVjZmQ0MjNiNjg1ZWI4YTRkYTc5Yjc2Zjg3ZTVmMmMyYThmMmQzMSIsImtleSI6ImozcUNzcUlCSkM0M3FOX2Q2aFJJOlFGVEdZQ0hfS1VuU2pqM0lqQ2l2cUEifQ==" --verbose
+
+
+vim /etc/elasticsearch/elasticsearch.yml
+--------
+cluster.name: my-elastic-cluster
+node.name: node3
+
+network.host: 192.168.132.213
+http.host: 0.0.0.0
+
+discovery.seed_hosts:
+  - "192.168.132.210:9300"
+  - "192.168.132.211:9300"
+  - "192.168.132.212:9300"
+
+# comment below line
+# discovery.seed_hosts: ["127.0.0.1:9300"]
+# cluster.initial_master_nodes: ["node1"]
+
+node.roles:
+  - data
+  - ingest
+  - ml
+  - transform
+  - remote_cluster_client
+
+-------------
+systemctl enable --now elasticsearch
+
+```
+
+##### add data01 - 132.214
+```sh
+
+rpm -i elasticsearch-9.5.5-x86_64.rpm
+
+sudo /usr/share/elasticsearch/bin/elasticsearch-reconfigure-node --enrollment-token "eyJ2ZXIiOiI4LjE0LjAiLCJhZHIiOlsiMTkyLjE2OC4xMzIuMjEwOjkyMDAiXSwiZmdyIjoiNDhkOGQzZDAzZmFjN2UyMjNkY2FlMGMwOWVjZmQ0MjNiNjg1ZWI4YTRkYTc5Yjc2Zjg3ZTVmMmMyYThmMmQzMSIsImtleSI6ImozcUNzcUlCSkM0M3FOX2Q2aFJJOlFGVEdZQ0hfS1VuU2pqM0lqQ2l2cUEifQ==" --verbose
+
+
+vim /etc/elasticsearch/elasticsearch.yml
+--------
+cluster.name: my-elastic-cluster
+node.name: data02
+
+network.host: 192.168.132.213
+http.host: 0.0.0.0
+
+discovery.seed_hosts:
+  - "192.168.132.210:9300"
+  - "192.168.132.211:9300"
+  - "192.168.132.212:9300"
+
+# comment below line
+# discovery.seed_hosts: ["127.0.0.1:9300"]
+# cluster.initial_master_nodes: ["node1"]
+
+node.roles:
+  - data
+  - ingest
+  - ml
+  - transform
+  - remote_cluster_client
+
+-------------
+systemctl enable --now elasticsearch
+
+GET _cat/shards/lab-promotion?v
+
+GET _cat/allocation?v
+GET _cluster/health
+
+GET _cat/shards?v&s=node
+
+
+
+```
+
+
+
+### Shard allocation and cluster mgmt
+```sh
+
+GET _cat/allocation?v
+GET _nodes/stats/fs
+
+# add new node and delete old node
+# step 1 - add new data node
+
+# step 2 - move all shards(primary + replica) from old data ndoe
+PUT _cluster/settings
+{
+  "persistent": {
+    "cluster.routing.allocation.exclude._name": "data01"
+  }
+}
+
+
+# step 3. ensure all shard moved successfully
+GET _cat/allocation?v
+GET _cluster/health
+
+
+# step 4. stop and remove all old node
+systemctl disable --now elasticsearch
+rpm -e elasticsearch
+
+rm -rf /etc/elasticsearch
+rm -rf /var/lib/elasticsearch
+rm -rf /var/log/elasticsearch
+
+
+# step 5. change setting to default
+PUT _cluster/settings
+{
+  "persistent": {
+    "cluster.routing.allocation.exclude._name": null
+  }
+}
+
+
+
+
+
+## shard allocation per node
+GET _cat/allocation?v
+GET _cat/shards?v&h=index,shard,prirep,state,store,node&s=node
+```
+
 
 
 
