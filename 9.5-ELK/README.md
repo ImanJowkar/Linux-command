@@ -4575,6 +4575,7 @@ GET redis-test/_search
 
 
 # FluentBit
+## example - 1
 ```sh
 mkdir -p fluent-bit
 mkdir -p fluent-bit/config
@@ -4754,6 +4755,236 @@ curl -s http://localhost:2020/api/v1/metrics/prometheus
 
 ```
 
+
+## example - 2
+
+```sh
+mkdir -p fluent-bit
+mkdir -p fluent-bit/config
+cd fluent-bit
+
+podman pull hub.hamdocker.ir/fluent/fluent-bit:5.2.2-amd64
+
+vim config/fluent-bit.yaml
+----------
+service:
+  flush: 1
+  log_level: info
+
+  storage.path: /fluent-bit/storage
+  storage.sync: normal
+  storage.checksum: on
+  storage.max_chunks_up: 128
+  storage.backlog.mem_limit: 50M
+
+pipeline:
+  inputs:
+    - name: http
+      listen: 0.0.0.0
+      port: 9880
+      tag: external.logs
+      storage.type: filesystem
+
+  filters:
+    - name: modify
+      match: external.logs
+      add:
+        - environment production
+        - datacenter dc-01
+        - source_type simulator
+      remove:
+        - version
+        - debug
+        - network
+  outputs:
+    - name: stdout
+      match: "external.logs"
+      format: json_lines
+
+    - name: es
+      match: external.logs
+      upstream: /etc/fluent-bit/es-upstream.yaml
+      http_user: "${ES_USERNAME}"
+      http_passwd: "${ES_PASSWORD}"
+      index: logs-external-default
+      logstash_format: off
+      write_operation: create
+      suppress_type_name: on
+      generate_id: on
+      retry_limit: no_limits
+      pipeline: external-logs-pipeline
+      storage.total_limit_size: 10G
+----------
+
+
+vim config/es-upstream.yaml
+--------
+upstream_servers:
+  - name: elasticsearch-cluster
+    nodes:
+      - name: data-node1
+        host: 192.168.132.213
+        port: 9200
+        tls: on
+        tls.verify: off
+
+      - name: data-node2
+        host: 192.168.132.214
+        port: 9200
+        tls: on
+        tls.verify: off
+        
+      - name: data-node3
+        host: 192.168.132.215
+        port: 9200
+        tls: on
+        tls.verify: off
+--------
+
+
+vim docker-compose.yaml
+---------
+services:
+  fluent-bit:
+    image: hub.hamdocker.ir/fluent/fluent-bit:5.2.2-amd64
+    container_name: fluent-bit
+    restart: unless-stopped
+
+    ports:
+      - "9880:9880"
+    environment:
+      ES_PASSWORD: "${ES_PASSWORD}"
+      ES_USERNAME: "${ES_USERNAME}"
+    volumes:
+      - ./config/fluent-bit.yaml:/fluent-bit/etc/fluent-bit.yaml:ro,Z
+      - ./config/es-upstream.yaml:/etc/fluent-bit/es-upstream.yaml:ro,Z
+      - ./storage:/fluent-bit/storage:Z
+    command: ["-c", "/fluent-bit/etc/fluent-bit.yaml"]
+---------
+vim .env
+------
+ES_PASSWORD=YourPassword
+ES_USERNAME=es-username
+-----
+
+tree . -a
+.
+├── config
+│   ├── es-upstream.yaml
+│   └── fluent-bit.yaml
+├── docker-compose.yaml
+└── .env
+
+
+
+
+podman compose up -d
+
+
+PUT _ilm/policy/external-logs-ilm
+{
+  "policy": {
+    "phases": {
+      "hot": {
+        "actions": {
+          "rollover": {
+            "max_primary_shard_size": "30gb",
+            "max_age": "7d"
+          }
+        }
+      },
+      "delete": {
+        "min_age": "90d",
+        "actions": {
+          "delete": {}
+        }
+      }
+    }
+  }
+}
+
+#   "@timestamp": "2026-12-29T19:30:45.123Z"
+
+PUT _ingest/pipeline/external-logs-pipeline
+{
+  "description": "Add @timestamp if missing",
+  "processors": [
+    {
+      "set": {
+        "field": "@timestamp",
+        "value": "{{{_ingest.timestamp}}}",
+        "override": false
+      }
+    }
+  ]
+}
+
+
+
+PUT _index_template/external-logs-template
+{
+  "index_patterns": [
+    "logs-external-*"
+  ],
+  "priority": 500,
+  "data_stream": {},
+  "template": {
+    "settings": {
+      "index.lifecycle.name": "external-logs-ilm",
+      "index.number_of_shards": 1,
+      "index.number_of_replicas": 1
+    },
+    "mappings": {
+      "dynamic": true,
+      "properties": {
+        "@timestamp": {
+          "type": "date"
+        }
+      }
+    }
+  }
+}
+
+
+POST _index_template/_simulate_index/logs-external-default
+PUT _data_stream/logs-external-default
+
+
+curl -i -X POST http://192.168.132.211:9880 \
+-H 'Content-Type: application/json' \
+-d '{
+  "hostname": "server0333",
+  "level": "ERROR",
+  "message": "Database connection failed",
+  "version": "1.0",
+  "debug": {
+    "trace_id": "abc123"
+  },
+  "network": {
+    "source": "192.168.1.10"
+  }
+}'
+
+
+curl -i -X POST http://192.168.132.211:9880 \
+-H 'Content-Type: application/json' \
+-d '{
+  "@timestamp": "2026-12-30T00:00:00.000Z",
+  "hostname": "server01",
+  "level": "ERROR",
+  "message": "Database connection failed",
+  "version": "1.0",
+  "debug": {
+    "trace_id": "abc123"
+  },
+  "network": {
+    "source": "192.168.1.10"
+  }
+}'
+
+
+```
+
 # Examples
 ## Example - 1 - Read Bind9 log and sending logs to elastic without extracting date
 ```sh
@@ -4849,7 +5080,7 @@ filebeat.inputs:
   id: bind-dns-logs
   enabled: true
   paths:
-    - /var/log/named/query.log
+    - /var/log/name*.log
   fields:
     log_type: dns
     server_role: dns
