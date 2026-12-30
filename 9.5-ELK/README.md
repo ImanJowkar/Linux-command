@@ -5016,6 +5016,53 @@ POST _security/user/filebeat_external
 }
 
 
+
+
+# create real user for login into kibana
+PUT kbn:/api/security/role/external_logs_readonly
+{
+  "description": "Read only access to external application logs",
+  "elasticsearch": {
+    "cluster": [],
+    "indices": [
+      {
+        "names": [
+          "logs-external-*"
+        ],
+        "privileges": [
+          "read",
+          "view_index_metadata"
+        ]
+      }
+    ]
+  },
+  "kibana": [
+    {
+      "base": [
+        "read"
+      ],
+      "feature": {
+        "dev_tools": [
+          "read"
+        ]
+      },
+      "spaces": [
+        "default"
+      ]
+    }
+  ]
+}
+
+POST _security/user/external_logs_reader
+{
+  "password": "YOUR_STRONG_PASSWORD",
+  "roles": [
+    "external_logs_readonly"
+  ],
+  "full_name": "External Logs Read Only User",
+  "enabled": true
+}
+
 ```
 
 # Examples
