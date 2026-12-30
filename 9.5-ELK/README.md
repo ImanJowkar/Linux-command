@@ -4983,6 +4983,39 @@ curl -i -X POST http://192.168.132.211:9880 \
 }'
 
 
+
+
+PUT _security/role/filebeat_external_writer
+{
+  "cluster": [
+    "monitor"
+  ],
+  "indices": [
+    {
+      "names": [
+        "logs-external-*"
+      ],
+      "privileges": [
+        "create_doc",
+        "auto_configure"
+      ]
+    }
+  ]
+}
+
+
+
+POST _security/user/filebeat_external
+{
+  "password": "YOUR_STRONG_PASSWORD",
+  "roles": [
+    "filebeat_external_writer"
+  ],
+  "full_name": "External Application Filebeat Writer",
+  "enabled": true
+}
+
+
 ```
 
 # Examples
